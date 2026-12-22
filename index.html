@@ -1,16 +1,16 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><meta name="description" content="飞书个人订单监测"><title>个人接单助手</title>  <script type="module" crossorigin src="./assets/index-y0pxq72p.js"></script>
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><meta name="description" content="飞书个人订单监测"><title>个人接单助手</title>  <script type="module" crossorigin src="./assets/index-DI6GXfmX.js"></script>
   <link rel="stylesheet" crossorigin href="./assets/index-CC6vmHcm.css">
 </head><body>
 <main>
-<header><div class="brand"><div class="mark">◎</div><div><h1>个人接单助手</h1><p>V4.0.1 · 读取兼容测试</p></div></div><span id="state" class="pill">连接中</span></header>
+<header><div class="brand"><div class="mark">◎</div><div><h1>个人接单助手</h1><p>V4.1 · 每日额度 / 读取优化</p></div></div><span id="state" class="pill">连接中</span></header>
 <section class="connection"><p id="table">正在连接飞书当前数据表…</p><p id="detail">仅在飞书侧边栏内读取数据。</p><div class="actions"><button id="toggle" class="primary">暂停监测</button><button id="test">测试提醒</button></div></section>
-<div class="stats"><article><label>已扫描</label><strong id="total">—</strong><small>条记录</small></article><article><label>可领取</label><strong id="available">—</strong><small>条订单</small></article><article><label>本人占用</label><strong id="occupied">—</strong><small id="captext">最多 3 单</small></article></div>
+<div class="stats"><article><label>已扫描</label><strong id="total">—</strong><small>条记录</small></article><article><label>可领取</label><strong id="available">—</strong><small>条订单</small></article><article><label>本人占用</label><strong id="occupied">—</strong><small id="captext">不限制手动接单</small></article></div>
 <section><h2>运行模式</h2><fieldset id="modes">
 <label class="choice"><input name="mode" type="radio" value="notice" checked><span><b>仅监测提醒</b><small>不修改表格</small></span></label>
 <label class="choice"><input name="mode" type="radio" value="manual"><span><b>辅助接单</b><small>逐条确认后领取（测试表）</small></span></label>
-<label class="choice"><input name="mode" type="radio" value="auto"><span><b>全自动接单</b><small>依次领取并重检名额（测试表）</small></span></label>
+<label class="choice"><input name="mode" type="radio" value="auto"><span><b>全自动接单</b><small>每日最多自动成功 3 单（测试表）</small></span></label>
 </fieldset><p id="write-note" class="hint">正式表格默认仅只读；写入模式暂限名称为「测试-需求提报」的测试表，待并发验证。</p></section>
-<section><h2>个人设置</h2><div class="setting"><label for="cap">最多制作订单数</label><input id="cap" type="number" min="1" max="20" value="3"></div><label class="field-label">监测等级</label><div id="grades" class="grades"></div><div class="setting"><label for="audio">声音提醒</label><input id="audio" type="checkbox" checked></div><div class="setting"><label for="desktop">桌面通知（如支持）</label><input id="desktop" type="checkbox" checked></div><p class="hint">每约 15 秒补查；无收入、时间窗口和定时巡检限制。</p></section>
+<section><h2>个人设置</h2><div class="setting"><label>今日自动接单</label><strong id="daily">— / 3</strong></div><p id="quota-note" class="hint">每日北京时间重置；不限制手动接单。</p><label class="field-label">监测等级</label><div id="grades" class="grades"></div><div class="setting"><label for="audio">声音提醒</label><input id="audio" type="checkbox" checked></div><div class="setting"><label for="desktop">桌面通知（如支持）</label><input id="desktop" type="checkbox" checked></div><p class="hint">发现新可领取订单：单音；确认领取成功：双音。每约 15 秒补查。</p></section>
 <section><div class="section-head"><h2>待领取订单</h2><span id="queue-count" class="minor">0 条</span></div><div id="queue" class="items"><p class="empty">等待表格数据</p></div></section>
 <section><div class="section-head"><h2>监测日志</h2><button class="link" id="clear">清空</button></div><div id="log" class="logs" aria-live="polite"></div></section>
 <footer>数据只在浏览器内处理，不上传订单，不新增字段或工作流。关闭页签即停止；后台休眠、断网或浏览器节流时可能延迟。</footer>
