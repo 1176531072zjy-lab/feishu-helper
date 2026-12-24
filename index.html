@@ -1,17 +1,161 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><meta name="description" content="飞书个人订单监测"><title>个人接单助手</title>  <script type="module" crossorigin src="./assets/index-DI6GXfmX.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-CC6vmHcm.css">
-</head><body>
-<main>
-<header><div class="brand"><div class="mark">◎</div><div><h1>个人接单助手</h1><p>V4.1 · 每日额度 / 读取优化</p></div></div><span id="state" class="pill">连接中</span></header>
-<section class="connection"><p id="table">正在连接飞书当前数据表…</p><p id="detail">仅在飞书侧边栏内读取数据。</p><div class="actions"><button id="toggle" class="primary">暂停监测</button><button id="test">测试提醒</button></div></section>
-<div class="stats"><article><label>已扫描</label><strong id="total">—</strong><small>条记录</small></article><article><label>可领取</label><strong id="available">—</strong><small>条订单</small></article><article><label>本人占用</label><strong id="occupied">—</strong><small id="captext">不限制手动接单</small></article></div>
-<section><h2>运行模式</h2><fieldset id="modes">
-<label class="choice"><input name="mode" type="radio" value="notice" checked><span><b>仅监测提醒</b><small>不修改表格</small></span></label>
-<label class="choice"><input name="mode" type="radio" value="manual"><span><b>辅助接单</b><small>逐条确认后领取（测试表）</small></span></label>
-<label class="choice"><input name="mode" type="radio" value="auto"><span><b>全自动接单</b><small>每日最多自动成功 3 单（测试表）</small></span></label>
-</fieldset><p id="write-note" class="hint">正式表格默认仅只读；写入模式暂限名称为「测试-需求提报」的测试表，待并发验证。</p></section>
-<section><h2>个人设置</h2><div class="setting"><label>今日自动接单</label><strong id="daily">— / 3</strong></div><p id="quota-note" class="hint">每日北京时间重置；不限制手动接单。</p><label class="field-label">监测等级</label><div id="grades" class="grades"></div><div class="setting"><label for="audio">声音提醒</label><input id="audio" type="checkbox" checked></div><div class="setting"><label for="desktop">桌面通知（如支持）</label><input id="desktop" type="checkbox" checked></div><p class="hint">发现新可领取订单：单音；确认领取成功：双音。每约 15 秒补查。</p></section>
-<section><div class="section-head"><h2>待领取订单</h2><span id="queue-count" class="minor">0 条</span></div><div id="queue" class="items"><p class="empty">等待表格数据</p></div></section>
-<section><div class="section-head"><h2>监测日志</h2><button class="link" id="clear">清空</button></div><div id="log" class="logs" aria-live="polite"></div></section>
-<footer>数据只在浏览器内处理，不上传订单，不新增字段或工作流。关闭页签即停止；后台休眠、断网或浏览器节流时可能延迟。</footer>
-</main></body></html>
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="description" content="飞书个人订单监测" />
+    <title>个人接单助手</title>
+    <script type="module" crossorigin src="./assets/index-Ds4Fj81G.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-ow59tZsC.css">
+  </head>
+  <body>
+    <main>
+      <header>
+        <div class="brand">
+          <div class="mark">◎</div>
+          <div>
+            <h1>个人接单助手</h1>
+            <p>V4.2.1 · 飞书多维表格</p>
+          </div>
+        </div>
+        <span id="state" class="pill">连接中</span>
+      </header>
+      <section class="connection">
+        <p id="table">正在连接飞书当前数据表…</p>
+        <p id="detail">仅在飞书侧边栏内读取数据。</p>
+        <div class="actions">
+          <button id="toggle" class="primary">暂停监测</button
+          ><button id="test">测试提醒</button>
+        </div>
+        <p class="hint" id="feedback" role="status"></p>
+      </section>
+      <div class="stats">
+        <article>
+          <label>已扫描</label><strong id="total">—</strong
+          ><small>条记录</small>
+        </article>
+        <article>
+          <label>可领取</label><strong id="available">—</strong
+          ><small>条订单</small>
+        </article>
+        <article>
+          <label>预计税后收入</label><strong id="income">—</strong
+          ><small id="captext">当前表格</small>
+        </article>
+      </div>
+      <section>
+        <div class="section-head">
+          <h2>待领取订单</h2>
+          <span id="queue-count" class="minor">0 条</span>
+        </div>
+        <div id="queue" class="items"><p class="empty">等待表格数据</p></div>
+      </section>
+      <section>
+        <div class="section-head">
+          <h2>运行模式</h2>
+          <strong id="daily">— / 3</strong>
+        </div>
+        <fieldset id="modes">
+          <label class="choice"
+            ><input name="mode" type="radio" value="notice" checked /><span
+              ><b>仅监测提醒</b><small>不修改表格</small></span
+            ></label
+          >
+          <label class="choice"
+            ><input name="mode" type="radio" value="manual" /><span
+              ><b>辅助接单</b><small>逐条确认后领取（测试表）</small></span
+            ></label
+          >
+          <label class="choice"
+            ><input name="mode" type="radio" value="auto" /><span
+              ><b>全自动接单</b
+              ><small>每日最多自动成功 3 单（测试表）</small></span
+            ></label
+          >
+        </fieldset>
+        <p id="quota-note" class="hint"></p>
+        <button id="review" hidden>复核异常领取</button>
+        <p id="write-note" class="hint">
+          请在飞书侧边栏连接数据表。
+        </p>
+      </section>
+
+      <section class="settle">
+        <button class="primary" id="export">导出月度结算单</button>
+        <p class="hint" id="summary">仅统计当前表格中本人已完成的订单</p>
+      </section>
+      <section>
+        <details id="company">
+          <summary>开票信息</summary>
+          <p class="hint">可逐项复制。未加密保存的内容只在本次打开时有效。</p>
+          <div id="companyFields"></div>
+          <label class="entry"
+            >本地密码<input
+              type="password"
+              id="password"
+              autocomplete="new-password"
+              placeholder="保存时至少 8 位，请自行保管"
+          /></label>
+          <div class="actions">
+            <button id="save">加密保存</button><button id="unlock">解锁</button
+            ><button id="lock">锁定</button>
+          </div>
+          <p class="hint" id="vault" role="status"></p>
+          <button class="link" id="forget">删除本地开票信息</button>
+        </details>
+      </section>
+      <section>
+        <details>
+          <summary>监测设置</summary>
+          <label class="field-label">监测等级</label>
+          <div id="grades" class="grades"></div>
+          <div class="setting">
+            <label for="audio">声音提醒</label
+            ><input id="audio" type="checkbox" checked />
+          </div>
+          <div class="setting">
+            <label for="desktop">桌面通知（如支持）</label
+            ><input id="desktop" type="checkbox" checked />
+          </div>
+          <p class="hint" id="soundNote">两种提示音已内置，点击测试提醒启用。</p>
+          <p class="hint">
+            测试提醒依次播放发现音和成功音。事件触发检查，约每 15 秒补查。
+          </p>
+        </details>
+      </section>
+      <section>
+        <div class="section-head">
+          <h2>监测日志</h2>
+          <button class="link" id="clear">清空</button>
+        </div>
+        <div id="log" class="logs" aria-live="polite"></div>
+      </section>
+      <footer>
+        数据只在浏览器内处理，不上传订单，不新增字段或工作流。关闭页签即停止；后台休眠、断网或浏览器节流时可能延迟。
+      </footer>
+    </main>
+    <dialog id="sheet">
+      <form id="bill" autocomplete="off">
+        <div class="section-head">
+          <h2>导出月度结算单</h2>
+          <button type="button" class="link" id="close">关闭</button>
+        </div>
+        <p id="source"></p>
+        <p class="hint">
+          数据来自打开面板时的当前表。请与财务核对后填写，空白项留给本人或公司补全。
+        </p>
+        <div id="billFields"></div>
+        <label class="check"
+          ><input
+            type="checkbox"
+            required
+            id="verified"
+          />已核对本批订单、张数和结算金额</label
+        >
+        <p id="billMsg" role="alert"></p>
+        <button class="primary" type="submit">下载 Word 结算单</button>
+      </form>
+    </dialog>
+  </body>
+</html>
