@@ -33,3 +33,6 @@ Notification sound effects (user-provided files):
 - universfield-new-notification-018-363746.mp3 — new order
 - universfield-new-notification-036-485897.mp3 — confirmed claim
 Redistributed with the user’s confirmation of public/free availability.
+
+PDF.js 5.6.205 (Mozilla and contributors), Apache-2.0.
+Bundled license: assets/pdf/LICENSE. Used locally to extract PDF text.
