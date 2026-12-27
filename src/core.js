@@ -1,0 +1,305 @@
+export const GRADES = ["D", "C", "C+", "B", "B+", "A", "A+"];
+export const normalize = (v) =>
+  String(v ?? "")
+    .trim()
+    .replace(/＋/g, "+");
+export const textVal = (v) =>
+  normalize(typeof v === "object" && v !== null ? (v.text ?? v.name ?? "") : v);
+export const released = (s) => ["待审核", "已完成"].includes(s);
+export function users(v) {
+  if (v === null || v === "") return [];
+  if (
+    v &&
+    typeof v === "object" &&
+    !Array.isArray(v) &&
+    typeof v.id === "string" &&
+    v.id.trim()
+  )
+    v = [v];
+  if (
+    !Array.isArray(v) ||
+    v.some((u) => !u || typeof u.id !== "string" || !u.id.trim())
+  )
+    throw Error("画师字段返回未知格式");
+  return v;
+}
+export function eligible(r, grades = GRADES) {
+  return (
+    !r.artistUnknown &&
+    grades.includes(r.g) &&
+    r.s === "待领取" &&
+    r.a.length === 0
+  );
+}
+export function occupied(rows, me) {
+  if (!me || rows.some((r) => r.artistUnknown)) return null;
+  return rows.filter((r) => r.a.some((u) => u.id === me) && !released(r.s))
+    .length;
+}
+export function changes(prev, rows, grades) {
+  return rows.filter((r) => eligible(r, grades) && prev.get(r.id) !== r.g);
+}
+export function candidateSnapshot(rows, grades) {
+  return new Map(
+    rows.filter((r) => eligible(r, grades)).map((r) => [r.id, r.g]),
+  );
+}
+export async function allRecords(table) {
+  let token,
+    seen = new Set(),
+    out = new Map();
+  do {
+    let params = { pageSize: 200 };
+    if (token !== undefined) params.pageToken = token;
+    let p = await table.getRecordsByPage(params);
+    if (!p || !Array.isArray(p.records) || typeof p.hasMore !== "boolean")
+      throw Error("分页返回异常，已暂停本轮");
+    for (const r of p.records) {
+      if (!r.recordId || !r.fields) throw Error("记录格式异常");
+      out.set(r.recordId, r);
+    }
+    if (!p.hasMore) {
+      if (typeof p.total === "number" && out.size !== p.total)
+        throw Error("记录数量不完整");
+      const result = [...out.values()];
+      if (typeof p.total !== "number") result.noTotal = true;
+      return result;
+    }
+    token = p.pageToken;
+    if (token == null || seen.has(token)) throw Error("分页标记错误");
+    seen.add(token);
+  } while (true);
+}
+export function withTimeout(promise, ms, message = "读取超时") {
+  let timer;
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(Error(message)), ms);
+  });
+  return Promise.race([promise, deadline]).finally(() => clearTimeout(timer));
+}
+
+export async function currentUser(bridge) {
+  try {
+    const id = await withTimeout(bridge.getBaseUserId(), 5000);
+    return typeof id === "string" && id.trim() === id ? id : "";
+  } catch {
+    return "";
+  }
+}
+
+export async function readRows(table, fields, grades = GRADES) {
+  const raw = await allRecords(table),
+    out = [];
+  let fieldPromise;
+  for (let i = 0; i < raw.length; i += 12) {
+    const part = await Promise.all(
+      raw.slice(i, i + 12).map(async (r) => {
+        const value = async (id) => {
+          let v = r.fields[id];
+          if (v === null) return "";
+          if (
+            v === undefined ||
+            (typeof v === "object" && !("text" in v) && !("name" in v))
+          )
+            return normalize(await table.getCellString(id, r.recordId));
+          return textVal(v);
+        };
+        let s;
+        try {
+          s = await value(fields.s);
+        } catch {
+          s = "未能读取";
+        }
+        let g = textVal(r.fields[fields.g]);
+        if (s === "待领取" && !GRADES.includes(g)) {
+          try {
+            g = await value(fields.g);
+          } catch {
+            g = "";
+          }
+        }
+        const str = (k) => {
+          const v = r.fields[fields[k]];
+          return Array.isArray(v) ? v.map(textVal).join("") : textVal(v);
+        };
+        const base = {
+          id: r.recordId,
+          g,
+          s,
+          n: Number(str("n")),
+          size: str("size"),
+          reporter: str("reporter"),
+          store: str("store"),
+          cat: str("cat"),
+          statusUnknown: s === "未能读取" || (!s && Object.values(r.fields).some(
+            (v) => v != null && v !== "" && (!Array.isArray(v) || v.length > 0),
+          )),
+        };
+
+        try {
+          const a = r.fields[fields.a];
+          if (a != null && a !== "") return { ...base, a: users(a) };
+        } catch {}
+        if (s !== "待领取" || !grades.includes(g))
+          return { ...base, a: [], artistUnknown: true, artistSkipped: true };
+        // Only candidate records need slow individual artist reads. Never infer vacancy from unknown.
+        try {
+          const a = await table.getCellValue(fields.a, r.recordId);
+          return { ...base, a: users(a) };
+        } catch {}
+        try {
+          fieldPromise ??= table.getFieldById(fields.a);
+          const f = await fieldPromise;
+          const a = await f.getValue(r.recordId);
+          return { ...base, a: users(a) };
+        } catch {}
+        return { ...base, a: [], artistUnknown: true };
+      }),
+    );
+    out.push(...part);
+  }
+  if (raw.noTotal) out.noTotal = true;
+  return out;
+}
+export const CAP = 3;
+export const chinaDay = (date = new Date()) =>
+  new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Shanghai",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(date);
+export function readLedger(storage, key) {
+  const raw = storage.getItem(key);
+  if (raw === null) return {};
+  const v = JSON.parse(raw);
+  if (
+    !v ||
+    typeof v !== "object" ||
+    Array.isArray(v) ||
+    Object.values(v).some(
+      (x) =>
+        !x ||
+        !["auto", "manual"].includes(x.kind) ||
+        !["pending", "confirmed", "failed", "skipped"].includes(x.state),
+    )
+  )
+    throw Error("额度记录异常");
+  return v;
+}
+export function quota(ledger) {
+  return Object.values(ledger).filter(
+    (x) => x.kind === "auto" && x.state === "confirmed",
+  ).length;
+}
+export function blocked(ledger) {
+  return Object.values(ledger).some(
+    (x) => x.state === "pending" || x.state === "failed",
+  );
+}
+export function canAttempt(ledger, id, kind) {
+  return (
+    !blocked(ledger) &&
+    !Object.hasOwn(ledger, id) &&
+    (kind !== "auto" || quota(ledger) < CAP)
+  );
+}
+export function verifyClaim(artist, status, self) {
+  const a = users(artist);
+  if (a.length !== 1 || a[0].id !== self) return "conflict";
+  return ["制作中", "待审核", "已完成"].includes(normalize(status)) ? "confirmed" : "waiting";
+}
+// 补读已完成记录，单独运行，不占用监测队列。
+export async function fillCompleted(rows, table, f, me, alive) {
+  const done = rows.filter((x) => x.s === "已完成" || x.statusUnknown);
+  let i = 0;
+  async function worker() {
+    while (i < done.length && alive()) {
+      const r = done[i++];
+      if (r.statusUnknown) {
+        try {
+          const status = normalize(await table.getCellString(f.s, r.id));
+          if (!status || status === "未能读取" || !alive()) continue;
+          r.s = status;
+          r.statusUnknown = false;
+        } catch {
+          continue;
+        }
+      }
+      if (r.s !== "已完成") continue;
+      if (r.artistUnknown || !r.a?.length) {
+        try {
+          const artists = users(await table.getCellValue(f.a, r.id));
+          if (!alive()) return;
+          r.a = artists;
+          r.artistUnknown = false;
+        } catch {
+          continue;
+        }
+      }
+      if (r.a.length === 1 && r.a[0].id === me) {
+        if (!GRADES.includes(r.g)) {
+          try {
+            const grade = normalize(await table.getCellString(f.g, r.id));
+            if (alive()) r.g = grade;
+          } catch {}
+        }
+        if ((!Number.isSafeInteger(r.n) || r.n <= 0) && f.n && alive()) {
+          try {
+            const qty = Number(await table.getCellString(f.n, r.id));
+            if (alive()) r.n = qty;
+          } catch {}
+        }
+        for (const k of ["reporter","store"]) {
+          if (!f[k] || r[k] || !alive()) continue;
+          try { r[k] = normalize(await table.getCellString(f[k], r.id)); } catch {}
+        }
+      }
+    }
+  }
+  await Promise.all([worker(), worker(), worker()]);
+}
+export function mapFields(meta) {
+  function pick(title, required = false) {
+    const found = meta.filter(
+      (e) => normalize(e.name).split(/[（(]/)[0].trim() === title,
+    );
+    if (found.length === 1) return found[0].id;
+    if (required) throw Error("请检查字段是否唯一且可读 " + title);
+  }
+  return {
+    s: pick("状态", true),
+    a: pick("外包画师", true),
+    g: pick("难易度", true),
+    cat: pick("产品品类"),
+    n: pick("需求张数"),
+    size: pick("产品尺寸"),
+    reporter: pick("提报人员"),
+    store: pick("店铺"),
+  };
+}
+// The SDK returns view-record ordering, not UI row labels. Only derive a view-group
+// ordinal when the grouping and all relevant records can be verified.
+export async function viewOrdinals(table, selection, rows, fields) {
+  try {
+    if (!selection?.viewId || rows.noTotal) return new Map();
+    const view = await table.getViewById(selection.viewId);
+    const meta = await view.getMeta(), groups = meta.property?.groupInfo;
+    if (!Array.isArray(groups) || groups.length < 1 || groups.length > 2 ||
+      groups[0].fieldId !== fields.s || (groups.length === 2 && groups[1].fieldId !== fields.a) ||
+      meta.type !== 1 || meta.property?.hierarchyConfig?.fieldId) return new Map();
+    const byId = new Map(rows.map(r=>[r.id,r]));
+    let pageToken, seen = new Set(), tokens = new Set(), ids = [];
+    do {
+      const p=await table.getRecordIdListByPage({viewId:selection.viewId,pageSize:200,...(pageToken==null?{}:{pageToken})});
+      if(!Array.isArray(p.recordIds)||typeof p.hasMore!=="boolean")return new Map();
+      for(const id of p.recordIds){if(seen.has(id)||!byId.has(id))return new Map();seen.add(id);ids.push(id)}
+      if(!p.hasMore){if(typeof p.total!=="number"||p.total!==ids.length)return new Map();break}
+      if(!p.pageToken||tokens.has(p.pageToken))return new Map();tokens.add(p.pageToken);pageToken=p.pageToken;
+    }while(true);
+    if(ids.some(id=>byId.get(id).statusUnknown))return new Map();
+    const waiting=ids.map(id=>byId.get(id)).filter(r=>r.s==="待领取");
+    if(groups.length===2 && waiting.some(r=>r.artistUnknown))return new Map();
+    return new Map(waiting.filter(r=>groups.length===1||!r.a.length).map((r,i)=>[r.id,i+1]));
+  } catch {return new Map()}
+}

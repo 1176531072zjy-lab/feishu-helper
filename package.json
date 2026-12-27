@@ -1,0 +1,17 @@
+{
+  "name": "personal-grade-watch",
+  "version": "4.4.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@lark-base-open/js-sdk": "1.0.2",
+    "fflate": "0.8.2"
+  },
+  "devDependencies": {
+    "vite": "6.4.1"
+  }
+}

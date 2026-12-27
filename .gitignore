@@ -1,0 +1,7 @@
+node_modules/
+backups/
+outputs/
+dist/
+.tools/
+docs/V4.3-需求基线.md
+/AGENTS.md
