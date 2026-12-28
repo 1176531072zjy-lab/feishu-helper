@@ -1,3 +1,4 @@
+import { detailAmount } from "./money.js";
 import template from "./template.js";
 import { strFromU8, strToU8, zipSync, unzipSync } from "fflate";
 import { entry, company, personal, getProfiles, stageProfiles, bytes } from "./local.js";
@@ -127,7 +128,11 @@ export function setupBill(getSummary) {
   function addGroup(v={}){
     const d=document.createElement("div");d.className="group-row";
     for(const [key,ph,value] of [["label","提报人员-店铺-等级",v.label||""],["qty","张数",v.qty??""],["amount","含税金额",v.amount!=null?format(v.amount):""]]){
-      const input=document.createElement("input");input.dataset.group=key;input.placeholder=ph;input.setAttribute("aria-label",ph);input.value=value;input.maxLength=key==="label"?120:12;input.oninput=()=>{totalsPreview();$("verified").checked=false};d.append(input);
+      const input=document.createElement("input");input.dataset.group=key;input.placeholder=ph;input.setAttribute("aria-label",ph);input.value=value;input.maxLength=key==="label"?120:12;if(key==="amount")input.readOnly=true;
+      input.oninput=()=>{
+        const [label,qty,total]=d.querySelectorAll("input");
+        total.value=detailAmount(label.value,qty.value);
+        totalsPreview();$("verified").checked=false};d.append(input);
     }
     const b=document.createElement("button");b.type="button";b.setAttribute("aria-label","删除明细");b.textContent="×";b.onclick=()=>{d.remove();totalsPreview();$("verified").checked=false};d.append(b);$("groupRows").append(d);
   }
@@ -143,7 +148,7 @@ export function setupBill(getSummary) {
       out.push({label,qty:Number(q),amount:cents(a)});
     }
     if(!out.length)throw Error("请添加至少一条结算明细。");
-    if(new Set(out.map(x=>x.label)).size!==out.length)throw Error("重复明细，请合并相同提报人员、店铺和等级。");
+
     return out;
   }
   function totalsPreview(){
@@ -161,7 +166,7 @@ export function setupBill(getSummary) {
     $("steps").replaceChildren(...["结算明细","发票与资料","核对导出"].map((x,j)=>{const span=document.createElement("span");span.textContent=x;if(j===i)span.className="current";return span}));
     $("back").hidden=i===0;$("next").hidden=i===2;$("download").hidden=i!==2;$("verifyWrap").hidden=i!==2;
     $("billMsg").textContent="";$("sheet").scrollTop=0;
-    if(i===2){try{const v=values();$("reviewText").textContent=v.groups.length+" 组，共 "+v.qty+" 张，含税 ¥"+v.gross+"。"+(v.ticket?" 票面 ¥"+v.ticket+"。":" 尚未填写票面金额。");$("missingText").textContent="待补项："+(["buyer","taxId","name","identity","personalBank","mobile","authority","invoice","issued","ticket","vat","rate","payment","files","delivered","acceptor","copies"].filter(k=>!v[k]).map(k=>$("b_"+k).closest("label").firstChild.textContent).join("、")||"无");}catch(e){$("billMsg").textContent=e.message}}
+    if(i===2){try{const v=values();$("reviewText").textContent=v.groups.length+" 组，共 "+v.qty+" 张，含税 ¥"+v.gross+"。"+(v.ticket?" 票面 ¥"+v.ticket+"，金额一致。":" 尚未填写票面金额。");$("missingText").textContent="待补项："+(["buyer","taxId","name","identity","personalBank","mobile","authority","invoice","issued","ticket","vat","rate","payment","files","delivered","acceptor","copies"].filter(k=>!v[k]).map(k=>$("b_"+k).closest("label").firstChild.textContent).join("、")||"无");}catch(e){$("billMsg").textContent=e.message}}
   }
   function values(){
     const v=Object.fromEntries(names.map(k=>[k,val(k)])),groups=readGroups();
@@ -171,8 +176,8 @@ export function setupBill(getSummary) {
   }
   $("export").onclick=()=>{
     const {s,label,active}=getSummary(),now=chinaDay().slice(0,7),month=now.split("-").map(Number),last=new Date(Date.UTC(month[0],month[1],0)).toISOString().slice(0,10);
-    generation++;initial=active&&s?.complete?s:null;names=[];$("billFields").replaceChildren();$("verified").checked=false;
-    $("source").textContent=initial?label+" · 本人已完成 "+s.count+" 单，共 "+s.qty+" 张，含税 ¥"+format(s.amount):"未完整读取或监测已停止。请开启监测，或手动录入财务核对后的明细。";
+    generation++;initial=active&&s?.count&&!s.stale&&!s.loading?s:null;names=[];$("billFields").replaceChildren();$("verified").checked=false;
+    $("source").textContent=initial?(s.complete?"":"部分核实，请先核对遗漏。")+label+" · 本人已完成 "+s.count+" 单，共 "+s.qty+" 张，含税 ¥"+format(s.amount):"未完整读取或监测已停止。请开启监测，或手动录入财务核对后的明细。";
     const p0=section(0),p1=section(1),p2=section(2);
     head(p0,"服务期间");add(p0,"start","开始日期",now+"-01","date");add(p0,"end","结束日期",last,"date");
     head(p0,"结算明细");para(p0,"按提报人员-店铺-等级汇总。同组无需逐单输入；缺失项请按实际资料补齐。");
@@ -183,23 +188,24 @@ export function setupBill(getSummary) {
     button(p0,"＋ 添加汇总行",()=>addGroup());totalsPreview();
     add(p0,"serial","结算单编号（如有）");
     head(p1,"导入本月发票");
-    para(p1,"PDF文字在浏览器本地识别，原文件及发票内容不保存、不上传。扫描版或图片请复制文字或手动补齐。");
-    const file=document.createElement("input");file.type="file";file.accept=".pdf,application/pdf,.txt,text/plain";file.id="invoiceFile";file.setAttribute("aria-label","导入本月发票 PDF");$(p1).append(file);
+    para(p1,"PDF文字在浏览器本地识别，原文件及发票内容不保存、不上传。图片与无文字扫描页按需加载本地 OCR，识别后请核对。");
+    const file=document.createElement("input");file.type="file";file.accept=".pdf,application/pdf,.txt,text/plain,image/png,image/jpeg,image/webp";file.id="invoiceFile";file.setAttribute("aria-label","导入本月发票或截图");$(p1).append(file);
     const raw=document.createElement("textarea");raw.id="invoiceText";raw.placeholder="也可粘贴发票文字";raw.setAttribute("aria-label","发票文字");$(p1).append(raw);
     button(p1,"识别并填入",()=>invoiceApply(raw.value));
     const st=para(p1,"识别结果仅供核对。");st.id="invoiceStatus";
     file.onchange=async()=>{
       const f=file.files[0],gen=generation;if(!f)return;
       st.textContent="正在本地读取…";
-      try{const t=/\.txt$/i.test(f.name)?(f.size<=1024*1024?await f.text():""):await extractPDF(f);if(gen!==generation)return;if(!t.trim())throw Error("没有可读取的文字");raw.value=t;invoiceApply(t)}
+      try{if(f.size>15*1024*1024)throw Error();const t=/^image\/(png|jpeg|webp)$/.test(f.type)?await (await import("./ocr.js")).recognize(f):/\.txt$/i.test(f.name)?(f.size<=1024*1024?await f.text():""):await extractPDF(f);if(gen!==generation)return;if(!t.trim())throw Error("没有可读取的文字");raw.value=t;invoiceApply(t)}
       catch{if(gen===generation)st.textContent="未能读取文字。请复制发票文字或手动填写，不会上传文件。"}
       finally{if(gen===generation)file.value=""}
     };
     const c=company(),person=personal(),profiles=getProfiles();
-    head(p1,"公司与个人资料");
+    head(p1,"公司资料");
     select(p1,"chooseCompany","公司历史",profiles.companies.map(v=>({label:v.buyer,value:v})),fixedFill);
     select(p1,"choosePerson","个人历史",profiles.people.map(v=>({label:v.name,value:v})),fixedFill);
     add(p1,"buyer","委托方（发票抬头）",c.buyer);add(p1,"taxId","委托方纳税人识别号",c.taxId);add(p1,"category","开票类目",c.category||"设计服务费");
+    head(p1,"个人资料");
     for(const [k,t] of Object.entries({name:"本人姓名",identity:"身份证号码（发票通常未提供）",personalBank:"本人开户行及账号",mobile:"本人联系电话",authority:"代开税务机关（按票面填写）"}))add(p1,k,t,person[k]||"");
     button(p1,"带入固定资料管理（不自动保存）",()=>{stageProfiles(Object.fromEntries(names.map(k=>[k,val(k)])));st.textContent="已带入结算页的资料管理，需要另行加密保存。"});
     head(p1,"票面信息");add(p1,"sellerTaxId","销售方纳税人识别号（仅核对，不作为身份证号）");add(p1,"authorityCode","代开税务机关代码（票面有则填）");add(p1,"invoice","发票号码");add(p1,"issued","开票日期","","date");add(p1,"ticket","价税合计（元）");add(p1,"vat","增值税额（免征填0）");add(p1,"rate","征收率或免税标注");
@@ -214,7 +220,7 @@ export function setupBill(getSummary) {
       const v=values();
       if(!v.start||!v.end||v.start>v.end)throw Error("请核对服务日期。");
       if(initial&&(Number(v.qty)!==initial.qty||cents(v.gross)!==initial.amount)&&!confirm("明细合计与本次自动统计不同，确认使用人工核对后的金额？"))return;
-      if(step===1&&v.ticket&&cents(v.ticket)!==cents(v.gross))throw Error("发票价税合计与结算明细不一致，请核对。");
+      if(step===1&&v.ticket&&cents(v.ticket)!==cents(v.gross))throw Error("票面与结算相差 ¥"+format(Math.abs(cents(v.ticket)-cents(v.gross)))+"，请修改票面金额或返回明细。");
       show(step+1);
     }catch(e){$("billMsg").textContent=e.message}
   };

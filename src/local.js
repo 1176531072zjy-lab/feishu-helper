@@ -147,7 +147,7 @@ export function audioControls(config) {
           );
         })();
         decoded = await loading;
-        note("内置发现音与领取成功音已启用。");
+        note("已启用声音，可试听。");
       }
     } catch {
       loading = null;
@@ -155,7 +155,7 @@ export function audioControls(config) {
     }
   }
   function play(kind = "found", test = false) {
-    if (!config.audio || !decoded[kind] || ctx?.state !== "running")
+    if (!config.audio || (!test && config[kind]===false) || (!decoded[kind] && kind!=="conflict") || ctx?.state !== "running")
       return false;
     try {
       const now = ctx.currentTime;
@@ -166,9 +166,23 @@ export function audioControls(config) {
         src.start(when);
         return when + src.buffer.duration;
       };
-      if (kind === "found") foundEnds = start("found", now);
+      const alarm=when=>{
+        for(let i=0;i<3;i++){
+          const osc=ctx.createOscillator(), gain=ctx.createGain(), t=when+i*0.25;
+          osc.type="triangle";
+          osc.frequency.setValueAtTime(930,t);
+          osc.frequency.exponentialRampToValueAtTime(580,t+0.18);
+          gain.gain.setValueAtTime(0,t);
+          gain.gain.linearRampToValueAtTime(0.24,t+0.015);
+          gain.gain.linearRampToValueAtTime(0,t+0.2);
+          osc.connect(gain);gain.connect(ctx.destination);
+          osc.start(t);osc.stop(t+0.21);
+        }
+      };
+      if (kind==="conflict") alarm(now);
+      else if (kind === "found") foundEnds = start("found", now);
       else start(kind, Math.max(now, foundEnds + 0.06));
-      if (test) start("success", foundEnds + 0.1);
+      if (test) alarm(start("success", foundEnds + 0.35)+0.35);
       return true;
     } catch {
       return false;

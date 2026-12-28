@@ -51,7 +51,7 @@ export async function allRecords(table) {
   do {
     let params = { pageSize: 200 };
     if (token !== undefined) params.pageToken = token;
-    let p = await table.getRecordsByPage(params);
+    let p = await withTimeout(table.getRecordsByPage(params),10000,"getRecordsByPage 超时");
     if (!p || !Array.isArray(p.records) || typeof p.hasMore !== "boolean")
       throw Error("分页返回异常，已暂停本轮");
     for (const r of p.records) {
@@ -87,21 +87,23 @@ export async function currentUser(bridge) {
   }
 }
 
-export async function readRows(table, fields, grades = GRADES) {
+export async function readRows(table, fields, grades = GRADES, alive = () => true) {
   const raw = await allRecords(table),
     out = [];
   let fieldPromise;
   for (let i = 0; i < raw.length; i += 12) {
+    if(!alive()) throw Error("扫描超时或已取消");
     const part = await Promise.all(
       raw.slice(i, i + 12).map(async (r) => {
         const value = async (id) => {
           let v = r.fields[id];
-          if (v === null) return "";
+          if (Array.isArray(v) && v.length && v.every(x=>typeof x?.text==="string")) return normalize(v.map(x=>x.text).join(""));
+          if (v === null || (v===undefined && !Object.keys(r.fields).length)) return "";
           if (
             v === undefined ||
             (typeof v === "object" && !("text" in v) && !("name" in v))
           )
-            return normalize(await table.getCellString(id, r.recordId));
+            return normalize(await withTimeout(table.getCellString(id, r.recordId),2500));
           return textVal(v);
         };
         let s;
@@ -111,7 +113,7 @@ export async function readRows(table, fields, grades = GRADES) {
           s = "未能读取";
         }
         let g = textVal(r.fields[fields.g]);
-        if (s === "待领取" && !GRADES.includes(g)) {
+        if (s === "待领取" && !GRADES.includes(g) && (r.fields[fields.g] != null || r.fields[fields.n] != null || !fields.n)) {
           try {
             g = await value(fields.g);
           } catch {
@@ -127,7 +129,7 @@ export async function readRows(table, fields, grades = GRADES) {
           g,
           s,
           n: Number(str("n")),
-          size: str("size"),
+          size: str("size"),date:str("date"),
           reporter: str("reporter"),
           store: str("store"),
           cat: str("cat"),
@@ -144,13 +146,13 @@ export async function readRows(table, fields, grades = GRADES) {
           return { ...base, a: [], artistUnknown: true, artistSkipped: true };
         // Only candidate records need slow individual artist reads. Never infer vacancy from unknown.
         try {
-          const a = await table.getCellValue(fields.a, r.recordId);
+          const a = await withTimeout(table.getCellValue(fields.a, r.recordId),2500);
           return { ...base, a: users(a) };
         } catch {}
         try {
           fieldPromise ??= table.getFieldById(fields.a);
-          const f = await fieldPromise;
-          const a = await f.getValue(r.recordId);
+          const f = await withTimeout(fieldPromise,2500);
+          const a = await withTimeout(f.getValue(r.recordId),2500);
           return { ...base, a: users(a) };
         } catch {}
         return { ...base, a: [], artistUnknown: true };
@@ -212,13 +214,15 @@ export function verifyClaim(artist, status, self) {
 // 补读已完成记录，单独运行，不占用监测队列。
 export async function fillCompleted(rows, table, f, me, alive) {
   const done = rows.filter((x) => x.s === "已完成" || x.statusUnknown);
+  const priority=r=>r.s==="已完成" && r.a?.some(a=>a.id===me) ? 0 : r.statusUnknown ? 2 : 1;
+  done.sort((a,b)=>priority(a)-priority(b));
   let i = 0;
   async function worker() {
     while (i < done.length && alive()) {
       const r = done[i++];
       if (r.statusUnknown) {
         try {
-          const status = normalize(await table.getCellString(f.s, r.id));
+          const status = normalize(await withTimeout(table.getCellString(f.s, r.id),3500));
           if (!status || status === "未能读取" || !alive()) continue;
           r.s = status;
           r.statusUnknown = false;
@@ -229,7 +233,7 @@ export async function fillCompleted(rows, table, f, me, alive) {
       if (r.s !== "已完成") continue;
       if (r.artistUnknown || !r.a?.length) {
         try {
-          const artists = users(await table.getCellValue(f.a, r.id));
+          const artists = users(await withTimeout(table.getCellValue(f.a, r.id),3500));
           if (!alive()) return;
           r.a = artists;
           r.artistUnknown = false;
@@ -240,19 +244,19 @@ export async function fillCompleted(rows, table, f, me, alive) {
       if (r.a.length === 1 && r.a[0].id === me) {
         if (!GRADES.includes(r.g)) {
           try {
-            const grade = normalize(await table.getCellString(f.g, r.id));
+            const grade = normalize(await withTimeout(table.getCellString(f.g, r.id),3500));
             if (alive()) r.g = grade;
           } catch {}
         }
         if ((!Number.isSafeInteger(r.n) || r.n <= 0) && f.n && alive()) {
           try {
-            const qty = Number(await table.getCellString(f.n, r.id));
+            const qty = Number(await withTimeout(table.getCellString(f.n, r.id),3500));
             if (alive()) r.n = qty;
           } catch {}
         }
         for (const k of ["reporter","store"]) {
           if (!f[k] || r[k] || !alive()) continue;
-          try { r[k] = normalize(await table.getCellString(f[k], r.id)); } catch {}
+          try { r[k] = normalize(await withTimeout(table.getCellString(f[k], r.id),3500)); } catch {}
         }
       }
     }
@@ -273,14 +277,14 @@ export function mapFields(meta) {
     g: pick("难易度", true),
     cat: pick("产品品类"),
     n: pick("需求张数"),
-    size: pick("产品尺寸"),
+    size: pick("产品尺寸"),date:pick("提报日期"),
     reporter: pick("提报人员"),
     store: pick("店铺"),
   };
 }
 // The SDK returns view-record ordering, not UI row labels. Only derive a view-group
 // ordinal when the grouping and all relevant records can be verified.
-export async function viewOrdinals(table, selection, rows, fields) {
+export async function viewOrdinals(table, selection, rows, fields, me) {
   try {
     if (!selection?.viewId || rows.noTotal) return new Map();
     const view = await table.getViewById(selection.viewId);
@@ -297,9 +301,17 @@ export async function viewOrdinals(table, selection, rows, fields) {
       if(!p.hasMore){if(typeof p.total!=="number"||p.total!==ids.length)return new Map();break}
       if(!p.pageToken||tokens.has(p.pageToken))return new Map();tokens.add(p.pageToken);pageToken=p.pageToken;
     }while(true);
+    const result=new Map();
+    if(me && groups.length===2){
+      const completed=ids.map(id=>byId.get(id)).filter(r=>r.s==="已完成");
+      if(!ids.some(id=>byId.get(id).statusUnknown)&&completed.every(r=>!r.artistUnknown && r.a.length<=1)){
+        completed.filter(r=>r.a[0]?.id===me).forEach((r,i)=>result.set(r.id,i+1));
+      }
+    }
     if(ids.some(id=>byId.get(id).statusUnknown))return new Map();
     const waiting=ids.map(id=>byId.get(id)).filter(r=>r.s==="待领取");
-    if(groups.length===2 && waiting.some(r=>r.artistUnknown))return new Map();
-    return new Map(waiting.filter(r=>groups.length===1||!r.a.length).map((r,i)=>[r.id,i+1]));
+    if(groups.length===2 && waiting.some(r=>r.artistUnknown))return result;
+    waiting.filter(r=>groups.length===1||!r.a.length).forEach((r,i)=>result.set(r.id,i+1));
+    return result;
   } catch {return new Map()}
 }

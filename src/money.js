@@ -108,3 +108,7 @@ export function settlementGroups(rows, me) {
   }
   return {groups:[...groups.values()], groupMissing:missing};
 }
+export function detailAmount(label,qty){
+  const g=label.split("-").at(-1).trim();
+  return Object.hasOwn(prices,g) && /^[1-9]\d{0,6}$/.test(qty.trim()) ? format(prices[g]*Number(qty)*100) : "";
+}

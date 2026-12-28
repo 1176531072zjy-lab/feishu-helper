@@ -6,9 +6,9 @@ export function pruneLogs(entries, now=Date.now()) {
 export function readLogs(storage, now=Date.now()) {
   return pruneLogs(JSON.parse(storage.getItem(LOG_KEY)||"[]"),now);
 }
-export function appendLog(storage, message, now=Date.now()) {
+export function appendLog(storage, message, now=Date.now(), recordId) {
   const list=readLogs(storage,now);
-  if(list[0]?.message===message && now-list[0].at<60000) return list;
-  const next=pruneLogs([{at:now,message},...list],now);
+  if(list[0]?.message===message && list[0]?.recordId===recordId && now-list[0].at<60000) return list;
+  const next=pruneLogs([{at:now,message,...(recordId?{recordId}:{})},...list],now);
   storage.setItem(LOG_KEY,JSON.stringify(next));return next;
 }

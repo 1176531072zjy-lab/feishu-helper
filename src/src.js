@@ -1,3 +1,8 @@
+import { setupFollowUp } from "./follow.js";
+import { setupIdentity } from "./identity.js";
+import { reviewRows, contextMatches } from "./review.js";
+import { scopeKey, localScope, failure, cachedIncome } from "./scope.js";
+import { prices } from "./money.js";
 import { host } from "./host.js";
 import { calculateIncome, incomeDisplay } from "./income.js";
 import { locate, modeReason } from "./assist.js";
@@ -44,6 +49,7 @@ try {
       ? t.grades.filter((x) => GRADES.includes(x))
       : [...GRADES],
     audio: t.audio !== false,
+    found:t.found!==false,success:t.success!==false,conflict:t.conflict!==false,
     desktop: t.desktop !== false,
     muteFull: t.muteFull !== false,
   };
@@ -98,7 +104,16 @@ function ledger(d = day) {
 function storeLedger(value, d = day) {
   localStorage.setItem(ledgerKey(d), JSON.stringify(value));
 }
-let logCache=[];
+let logCache=[], scoped;
+function changeScope(key) {
+  ledgerBase=key;
+  scoped=null;
+  logCache=[];
+  $("logNote").textContent=key?"当前表 · 最近 72 小时":"等待身份及表格确认";
+  try { if(key) scoped=localScope(localStorage,key); } catch {}
+  follow.reset();
+  reloadLogs();
+}
 function drawLogs(){
   const target=$("log");target.replaceChildren();let last="";
   for(const entry of logCache){
@@ -106,17 +121,22 @@ function drawLogs(){
     if(date!==last){const h=document.createElement("div");h.className="log-day";h.textContent=date;target.append(h);last=date}
     const d=document.createElement("div");d.className="log";
     const t=document.createElement("time");t.textContent=new Date(entry.at).toLocaleTimeString("zh-CN",{timeZone:"Asia/Shanghai"});
-    d.append(t,document.createTextNode(entry.message));target.append(d);
+    d.append(t,document.createTextNode(entry.message));if(entry.recordId){
+      const btn=document.createElement("button");btn.textContent="◎";btn.title="定位订单";btn.setAttribute("aria-label","定位订单");
+      btn.onclick=()=>openRecord(entry.recordId);d.append(btn)
+    }
+    target.append(d);
   }
   if(!logCache.length)target.textContent="暂无日志";
 }
 function reloadLogs(){
-  try {logCache=readLogs(localStorage);if(localStorage.getItem(LOG_KEY)!==JSON.stringify(logCache))localStorage.setItem(LOG_KEY,JSON.stringify(logCache))}
+  if(!scoped){drawLogs();return}
+  try {logCache=readLogs(scoped);if(scoped.getItem(LOG_KEY)!==JSON.stringify(logCache))scoped.setItem(LOG_KEY,JSON.stringify(logCache))}
   catch {logCache=pruneLogs(logCache);$("logNote").textContent="本地存储不可用，日志仅本次有效"}
   drawLogs();
 }
-function log(message) {
-  try {logCache=appendLog(localStorage,message)}
+function log(message, recordId) {
+  try {logCache=appendLog(scoped,message,Date.now(),recordId)}
   catch {logCache=pruneLogs([{at:Date.now(),message},...logCache]);$("logNote").textContent="本地存储不可用，日志仅本次有效"}
   drawLogs();
 }
@@ -129,15 +149,22 @@ function setupCompanyOnce() {
     companyReady = true;
   }
 }
+function timings(){
+  const metrics=[["首屏",performance.getEntriesByName("first-contentful-paint")[0]?.startTime],
+    ...["sdk","connection","scan","income"].map((k,i)=>[["SDK加载","连接","首次扫描","首次核算"][i],performance.getEntriesByName(k)[0]?.duration]),
+    ["入口资源",Math.max(0,...performance.getEntriesByType("resource").filter(x=>/\.(css|js)$/.test(x.name)&&x.startTime<(performance.getEntriesByName("sdk")[0]?.startTime??0)).map(x=>x.responseEnd))]];
+  $("timings").textContent=metrics.map(([k,v])=>k+" "+(v?Math.round(v)+" ms":"—")).join(" · ");
+}
 function showTab(tab){
-  for(const id of ["monitor","logs","settlement"]) $(""+id+"Page").hidden=id!==tab;
+  if(tab==="settings") timings();
+  for(const id of ["monitor","logs","settlement","settings"]) $(""+id+"Page").hidden=id!==tab;
   for(const btn of document.querySelectorAll("[data-tab]")) {if(btn.dataset.tab===tab)btn.setAttribute("aria-current","page");else btn.removeAttribute("aria-current")}
   if(tab==="logs")reloadLogs();
   if(tab==="settlement") { initBill(); setupCompanyOnce(); }
 }
 document.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>showTab(b.dataset.tab));
-$("settingsOpen").onclick=()=>$("settings").showModal();
-$("settingsClose").onclick=()=>$("settings").close();
+
+
 function powerUI(){
   const label=active?"停止监测": "启动监测";
   $("toggle").title=label;$("toggle").setAttribute("aria-label",label);$("toggle").setAttribute("aria-pressed",String(active));
@@ -169,20 +196,35 @@ function popup(title, body) {
   } catch {}
   return false;
 }
-function notify(title, body, kind = "found") {
-  log(title + "：" + body);
+function notify(title, body, kind = "found", recordId) {
+  log(title + "：" + body,recordId);
   if(mode==="auto" && kind==="found" && config.muteFull){try{if(quota(ledger())>=CAP)return}catch{}}
   popup(title, body);
-  if (kind !== "conflict" && config.audio && !beep(kind))
+  if (config[kind] !== false && config.audio && !beep(kind))
     log("请点击测试提醒启用内置声音。");
 }
+setupIdentity(()=>({table,fields}),connect);
+async function openRecord(recordId){
+  try{
+    if(!await contextMatches(bitable,selfId,scopeKey,ledgerBase))throw Error();
+    if(await bitable.ui.showRecordDetailDialog({tableId,recordId})===false)throw Error();
+  }catch{alert("请在当前表核对记录 ID "+recordId)}
+}
+const follow=setupFollowUp({context:()=>({storage:scoped,user:selfId,table,fields,active,verify:()=>contextMatches(bitable,selfId,scopeKey,ledgerBase)}),open:openRecord,notify,log});
 let locating = false;
+function warnClaim(message){
+  $("claimNote").hidden=false;
+  $("claimNote").textContent=message;
+  log("定位未完成，请核对订单。");
+}
 function render() {
   let candidates = rows.filter((r) => eligible(r, config.grades));
+  candidates.sort((a,b)=>(ordinals.get(a.id)??Infinity)-(ordinals.get(b.id)??Infinity));
   let l = null;
   try {
     l = ledger();
   } catch {}
+  $("identify").hidden=!!selfId||!table;
   $("total").textContent = scanned ? rows.length : "—";
   $("available").textContent = scanned ? candidates.length : "—";
   const display = incomeDisplay(accountSummary, selfId);
@@ -190,16 +232,23 @@ function render() {
   $("settlementIncome").textContent = display.value;
   $("captext").textContent = !table ? "等待读取" : display.hint;
   $("summary").textContent = display.detail;
+  if(accountSummary?.stale) $("captext").textContent="缓存 · 上次小计";
+  else if(accountSummary?.complete) $("captext").textContent="实时 · 当前表";
   $("income").closest("article").querySelector("label").textContent =
-    accountSummary && !accountSummary.complete && accountSummary.count ? "已核实收入" : "预计税后收入";
+    accountSummary && (!accountSummary.complete||accountSummary.local) && accountSummary.count ? "已核实收入" : "预计税后收入";
   powerUI();
+  const issues=accountSummary?.issues||[];
+  $("incomeReview").hidden=!issues.length||!!accountSummary?.stale||!!accountSummary?.loading;
+  $("incomeReview").textContent=issues.length+" 条待核对";
+  if(accountSummary?.adjusted?.length) $("captext").textContent="含本地修正";
   const block = modeReason({active, scanned, identity:selfId}, "manual");
   const autoBlock = "自动接单已关闭";
   $("review").hidden = writeBusy || !testOnly || !l || !blocked(l);
   $("review").disabled = writeBusy || busy;
-  $("daily").textContent = autoBlock;
+  $("daily").textContent = (l ? quota(l) : "—")+" / "+CAP+" · 已关闭";
+  $("quotaProgress").value=l?quota(l):0;
   $("quota-note").textContent = block || (mode === "manual" ? "定位后核对画师为空、状态待领取，再在飞书中选择本人。" : "选择辅助可定位订单并手动领取。");
-  if (accountSummary && !accountSummary.complete && accountSummary.count) {
+  if (accountSummary && !accountSummary.stale && !accountSummary.complete && accountSummary.count) {
     $("captext").textContent = display.hint + (accountSummary.loading ? " · 补读中" : " · 待核对");
   }
   $("write-note").textContent = !table ? "请在飞书侧边栏连接数据表。"
@@ -225,14 +274,15 @@ function render() {
     b.textContent = r.g;
     let label = document.createElement("span");
     label.textContent =
-      "需求 " + (r.n > 0 ? r.n + " 张" : "张数未读取");
+      Number.isSafeInteger(r.n) && r.n>0 ? r.n+" 张 · ¥"+(prices[r.g]*r.n) : "张数待核对";
     let size = document.createElement("small");
     size.textContent = ordinals.has(r.id) ? "待领取 · 视图组内第 " + ordinals.get(r.id) + " 条" : "待领取 · 行号未核实";
-    label.append(size);
+    if(ordinals.has(r.id)) label.append(size);
     item.append(b, label);
     if (mode === "manual") {
       let btn = document.createElement("button");
-      btn.textContent = "定位";
+      btn.title="定位订单";btn.setAttribute("aria-label","定位订单 "+r.g+" 级");
+      btn.innerHTML=`<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="7"/><path d="M12 1v6m0 10v6M1 12h6m10 0h6"/></svg>`;
       btn.className = "primary";
       btn.disabled =
         !!block || locating;
@@ -243,6 +293,28 @@ function render() {
   }
 }
 let lastLoggedAmount=null;
+$("incomeReview").onclick=()=>{
+  const scope=ledgerBase, user=selfId, store=scoped, snapshot=accountSummary;
+  const verify=async()=>scope===ledgerBase && store && await contextMatches(bitable,user,scopeKey,scope) && scope===ledgerBase;
+  reviewRows($("issueRows"),snapshot.issues.map(r=>({...r,ordinal:ordinals.get(r.id)})),async r=>{
+    try{
+      if(!await verify())throw Error();
+      await bitable.ui.showRecordDetailDialog({tableId,recordId:r.id});
+    }catch{$("issueNote").textContent="请在当前表核对记录 ID "+r.id}
+  },async(r,fix)=>{
+    try{
+      if(!active || !await verify())throw Error();
+      const [a,status]=await withTimeout(Promise.all([table.getCellValue(fields.a,r.id),table.getCellString(fields.s,r.id)]),5000);
+      if(!active || scope!==ledgerBase || users(a).length!==1 || users(a)[0].id!==user || normalize(status)!=="已完成")throw Error();
+      if(fix)store.setItem("fix:"+r.id,JSON.stringify(fix));else store.removeItem("fix:"+r.id);
+      store.removeItem("income");
+      $("issues").close();lastFingerprint="";refreshSummary(rows);log("已更新本地收入核对。");
+    }catch{$("issueNote").textContent="无法核实账号、订单或本地存储，请启动监测后重试。"}
+  });
+  $("issueNote").textContent="仅修正本地统计，不修改表格。";
+  $("issues").showModal();
+};
+$("issuesClose").onclick=()=>$("issues").close();
 let lastFingerprint = "",
   lastSummaryTime = 0;
 function refreshSummary(fresh) {
@@ -266,20 +338,27 @@ function refreshSummary(fresh) {
     return;
   lastFingerprint = fingerprint;
   const rev = ++revision;
-  const valid = () => rev === revision;
+  const valid = () => rev === revision && active;
   const started = performance.now();
   calculateIncome(done, table, fields, selfId, valid, (result) => {
+    if(result.loading && accountSummary?.stale && !result.count) return;
     accountSummary = fresh.noTotal ? { ...result, complete: false } : result;
+    if(accountSummary.adjusted?.length && accountSummary.complete)accountSummary={...accountSummary,local:true};
     if (!result.loading) {
       lastSummaryTime = Date.now();
+      if(scoped && accountSummary.complete && !accountSummary.local) {
+        const {count,amount,qty}=accountSummary;
+        try {scoped.setItem("income",JSON.stringify({count,amount,qty,at:lastSummaryTime,month:chinaDay().slice(0,7)}))} catch {}
+      }
       performance.measure("income", { start: started });
+      if(result.timedOut)log("收入补读 getCellValue / getCellString · 超时");
       if (accountSummary.complete && accountSummary.amount !== lastLoggedAmount) {
         log("本人已完成收入统计已更新。");
         lastLoggedAmount = accountSummary.amount;
       }
     }
     render();
-  });
+  },30000,scoped);
 }
 function schedule(delay = 15000) {
   clearTimeout(timer);
@@ -298,13 +377,14 @@ async function scan() {
   firstEvent = 0;
   if (!active || !table || busy || writeBusy) return;
   rollDay();
-  let token = epoch;
+  let token = epoch, stage="扫描 getSelection / getFieldMetaList";
   busy = true;
   render();
   try {
     const started = performance.now();
+    const probe=async (name,fn)=>{try{return await withTimeout(fn(),8000)}catch(e){stage="扫描 "+name;throw e}};
     const [selection, meta, identity] = await withTimeout(Promise.all([
-      bitable.base.getSelection(), table.getFieldMetaList(), currentUser(bitable.bridge),
+      probe("getSelection",()=>bitable.base.getSelection()), probe("getFieldMetaList",()=>table.getFieldMetaList()), currentUser(bitable.bridge),
     ]), 12000);
     if (!active || token !== epoch) return;
     if (!identity || identity !== selfId) {
@@ -316,32 +396,35 @@ async function scan() {
       rows = [];
       scanned = false;
       setMode("notice");
+      log("扫描 getBaseUserId · 身份变化或不可用，重新连接。");
       state("身份待确认", "err");
       $("detail").textContent = "账号已变更或读取失败，正在重新连接。";
       await connect();
       return;
     }
     if (!selection?.tableId) throw Error("当前数据表未就绪");
-    if (selection.tableId !== tableId) {
+    if (selection.tableId !== tableId || (ledgerBase && selection.baseId && scopeKey(identity,selection.baseId,tableId)!==ledgerBase)) {
       switchTable();
       return;
     }
+    stage="扫描 getFieldMetaList";
     const currentFields = mapFields(meta);
     if (JSON.stringify(currentFields) !== JSON.stringify(fields)) {
       revision++;
       accountSummary = null;
       lastFingerprint = "";
-      setMode("notice");
+      if(mode==="auto") setMode("notice");
       fields = currentFields;
       log("字段有变化，已重新匹配。");
     }
-    const fresh = await withTimeout(readRows(table, fields, config.grades), 12000);
+    stage="扫描 getRecordsByPage";
+    const fresh = await withTimeout(readRows(table, fields, config.grades, () => active && token===epoch && performance.now()-started<29000), 30000);
     if (!active || token !== epoch) return;
     performance.measure("scan", { start: started });
     rows = fresh;
     ordinals = new Map();
     // Row lookup is read-only and does not delay scanning or claim decisions.
-    viewOrdinals(table,selection,fresh,fields).then(v=>{if(active&&token===epoch&&rows===fresh){ordinals=v;render()}});
+    viewOrdinals(table,selection,fresh,fields,selfId).then(v=>{if(active&&token===epoch&&rows===fresh){ordinals=v;render()}});
     scanned = true;
     refreshSummary(rows);
     const unknown = rows.filter(
@@ -387,7 +470,7 @@ async function scan() {
       " · " +
       (testOnly ? "测试数据表" : "只读监测") +
       (unknown ? " · 已排除 " + unknown + " 条未知候选" : "");
-    if (fresh.noTotal && mode !== "notice") setMode("notice");
+    if (fresh.noTotal && mode === "auto") setMode("notice");
     if (mode === "auto" && testOnly && assign) {
       const l = ledger();
       if (blocked(l) || quota(l) >= CAP) setMode("notice");
@@ -408,10 +491,10 @@ async function scan() {
       if (accountSummary) accountSummary = { ...accountSummary, complete: false, loading: false, stale: true };
       scanned = false;
       rows = [];
-      if (mode !== "notice") setMode("notice");
+      if (mode === "auto") setMode("notice");
       state("读取异常", "err");
       $("detail").textContent = "检查未完成，保留上次已核实金额，稍后重试。";
-      log("检查未完成，将重试。");
+      log(failure(stage,e)+"，将自动重试。");
     }
   } finally {
     busy = false;
@@ -533,9 +616,10 @@ async function manual(r) {
   render();
   try {
     const ok = await locate({sdk:bitable, table, tableId, fields, row:r, identity:selfId, valid});
-    if (!ok && token === epoch) alert("订单或账号已变化，请刷新后核对。");
+    if(ok && token===epoch && active)follow.offer(r);
+    if (!ok && token === epoch) warnClaim("订单或账号已变化，请刷新后核对。");
   } catch {
-    if (token === epoch) alert("无法核实或打开订单。请检查权限和网络，直接在飞书表格核对。");
+    if (token === epoch) warnClaim("无法核实或打开订单。请在飞书中核对 "+r.g+" 级、"+r.n+" 张，记录 ID "+r.id+"。");
   } finally {
     locating = false;
     render();
@@ -547,6 +631,7 @@ function switchTable() {
   epoch++;
   revision++;
   clearTimeout(timer);
+  changeScope("");accountSummary=null;rows=[];scanned=false;
   setMode("notice");
   state("已换表");
   $("detail").textContent = "已停止原表监测，正在重新加载。";
@@ -560,7 +645,9 @@ async function connect() {
   testOnly = false;
   storageOK = false;
   accountSummary = null;
-  ledgerBase = "";
+  changeScope("");
+  if(companyReady){$("lock").click();$("sheet").close()}
+  $("issues").close();$("claimNote").hidden=true;
   for (const off of unsubs.splice(0)) {
     try { off?.(); } catch {}
   }
@@ -600,24 +687,15 @@ async function connect() {
       meta.some((x) => x.id === fields.a && x.type === 11);
     if (selfId)
       try {
-        ledgerBase = "feishu-v42:" + selfId;
+        const ctx = await withTimeout(bitable.base.getSelection(),5000);
+        if(ctx.tableId !== tableId) throw Error("表格已切换");
+        changeScope(scopeKey(selfId,ctx.baseId,tableId));
+        if(!ledgerBase) throw Error("缺少数据隔离标识");
         const k = ledgerBase + ":probe";
         localStorage.setItem(k, "1");
         localStorage.removeItem(k);
         storageOK = !!navigator.locks?.request;
-        if (storageOK)
-          await navigator.locks.request(ledgerBase, () => {
-            const l = ledger();
-            if (testOnly) {
-              const old = readLedger(
-                localStorage,
-                "feishu-v41:" + selfId + ":" + tableId + ":" + day,
-              );
-              for (const [id, item] of Object.entries(old))
-                if (!Object.hasOwn(l, id)) l[id] = item;
-              storeLedger(l);
-            }
-          });
+        accountSummary=cachedIncome(scoped,chinaDay().slice(0,7));
       } catch {
         storageOK = false;
       }
@@ -645,8 +723,12 @@ async function connect() {
     state("未连接", "err");
     $("table").textContent = "连接失败";
     $("detail").textContent = e?.message || String(e);
-    log("连接失败，请检查飞书页面。");
+    log(failure("连接 getActiveTable / getMeta",e));
   } finally {connecting=false;render()}
+}
+for(const kind of ["found","success","conflict"]){
+  $(kind).checked=config[kind]!==false;
+  $(kind).onchange=()=>{config[kind]=$(kind).checked;save()};
 }
 $("audio").checked = config.audio;
 $("desktop").checked = config.desktop;
@@ -687,7 +769,7 @@ $("test").onclick = async () => {
   await enableAudio();
   const a = beep("found", true);
   $("feedback").textContent = a
-    ? "正在试听，先发现音，后成功音。"
+    ? "正在试听，发现、成功、异常依次播放。"
     : "请确认声音提醒已开启，并检查浏览器声音权限。";
   
   try {
@@ -696,14 +778,14 @@ $("test").onclick = async () => {
   } catch {}
   const n = popup("个人接单助手", "这是测试通知，不涉及订单。");
   log(
-    "测试：发现音、成功音" +
+    "测试：三种声音" +
       (a ? "已尝试播放" : "未启用，请打开监测设置检查") +
       "；桌面通知" +
       (n ? "已尝试发送" : "不可用") +
       "。请以实际听到/看到为准。",
   );
 };
-$("clear").onclick=()=>{if(confirm("清空最近3天监测日志？")){try{localStorage.removeItem(LOG_KEY)}catch{}logCache=[];drawLogs()}};
+$("clear").onclick=()=>{if(confirm("仅清空当前表近 72 小时日志？")){try{scoped?.removeItem(LOG_KEY)}catch{}logCache=[];drawLogs()}};
 $("toggle").onclick = async () => {
   if(connecting)return;
   if (!table || !selfId) { await connect(); if (!table || !selfId) return; }
@@ -712,13 +794,13 @@ $("toggle").onclick = async () => {
     $("detail").textContent="已停止，显示上次扫描结果。";
     log("已停止监测。");
   } else {
-    active=true;epoch++;previous=null;lastFingerprint="";accountSummary=null;scanned=false;rows=[];ordinals=new Map();
+    active=true;epoch++;previous=null;lastFingerprint="";accountSummary=cachedIncome(scoped,chinaDay().slice(0,7));scanned=false;rows=[];ordinals=new Map();
     setMode("notice");state("连接中");enableAudio();log("已手动启动监测。");changed();
   }
   render();
 };
 window.addEventListener("storage", (e) => {
-  if(e.key===LOG_KEY)reloadLogs();
+  if(ledgerBase && e.key===ledgerBase+":"+LOG_KEY)reloadLogs();
   if (ledgerBase && e.key?.startsWith(ledgerBase)) {
     render();
     if (mode === "auto")
@@ -826,4 +908,3 @@ requestAnimationFrame(() => {
   performance.mark("first-frame");
   connect();
 });
-

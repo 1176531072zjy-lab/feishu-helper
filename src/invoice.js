@@ -41,6 +41,15 @@ export async function extractPDF(file) {
     for(let i=1;i<=doc.numPages;i++){
       const p=await doc.getPage(i), content=await p.getTextContent(), lines=[];
       for(const item of content.items){if(!item.str)continue;const x=item.transform[4],y=item.transform[5];let l=lines.find(l=>Math.abs(l.y-y)<3);if(!l){l={y,items:[]};lines.push(l)}l.items.push({x,s:item.str})}
+      if(!lines.length){
+        const scale=Math.min(2,2400/Math.max(...p.getViewport({scale:1}).viewBox.map(Math.abs)));
+        const viewport=p.getViewport({scale}),canvas=document.createElement("canvas");
+        canvas.width=viewport.width;canvas.height=viewport.height;
+        await p.render({canvasContext:canvas.getContext("2d"),viewport}).promise;
+        pages.push(await (await import("./ocr.js")).recognize(canvas));
+        canvas.width=canvas.height=0;
+        continue;
+      }
       pages.push(lines.sort((a,b)=>b.y-a.y).map(l=>l.items.sort((a,b)=>a.x-b.x).map(i=>i.s).join(" ")).join("\n"));
     }
     return pages.join("\n");

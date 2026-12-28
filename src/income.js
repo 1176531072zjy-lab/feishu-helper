@@ -1,9 +1,11 @@
+import { reconcile } from "./review.js";
 import { fillCompleted, withTimeout } from "./core.js";
 import { estimate, format, settlementGroups, summary } from "./money.js";
 
 export function incomeDisplay(result, identity) {
   if (!identity) return { value: "—", hint: "身份未确认", detail: "请停止监测后重新连接飞书账号。" };
   if (!result) return { value: "—", hint: "核算中", detail: "正在核算当前表格的本人已完成订单。" };
+  if (result.complete && result.local) return {value:"¥"+format(result.amount),hint:"含本地修正",detail:"含税合计含本地修正，请与表格核对。"};
   if (result.complete) {
     const tax = estimate(result.amount);
     return tax
@@ -29,11 +31,15 @@ export function incomeDisplay(result, identity) {
 }
 
 // A scan owns its snapshot. Late replies can never commit into a newer scan.
-export async function calculateIncome(rows, table, fields, identity, alive, publish, deadline = 30000) {
+export async function calculateIncome(rows, table, fields, identity, alive, publish, deadline = 30000, storage) {
   const copy = rows.filter(r => r.s === "已完成" || r.statusUnknown).map(r => ({ ...r }));
   let running = true;
   const valid = () => running && alive();
-  const result = () => ({ ...summary(copy, identity), ...settlementGroups(copy, identity) });
+  const result = () => {
+    const {data,issues,adjusted}=reconcile(copy,identity,storage);
+    const totals=summary(data,identity);
+    return {...totals,...settlementGroups(data,identity),issues,adjusted,complete:totals.complete&&!issues.length};
+  };
   const first = result();
   if (!identity || !valid()) return;
   const hasDetails = fields.reporter || fields.store;
