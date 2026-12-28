@@ -1,3 +1,4 @@
+import { ask } from "./dialog.js";
 import foundUrl from "./sounds/universfield-new-notification-018-363746.mp3?url";
 import successUrl from "./sounds/universfield-new-notification-036-485897.mp3?url";
 const $ = (id) => document.getElementById(id);
@@ -42,6 +43,7 @@ export const company=()=>getFields(fields);
 export const personal=()=>getFields(personalFields);
 const vaultKey="pgw-42-encrypted";
 let profiles={companies:[],people:[]},unlocked=false;
+export let unlockFromBill=async()=>false;
 export const getProfiles=()=>unlocked?structuredClone(profiles):{companies:[],people:[]};
 export function stageProfiles(v){
   for(const k of [...Object.keys(fields),...Object.keys(personalFields)])if(v[k])$(k).value=v[k];
@@ -88,28 +90,29 @@ export function setupCompany(){
       profiles=next;unlocked=true;renderProfiles(selected);$("password").value="";status("已加密保存，需使用密码解锁。");
     }catch{status("保存失败，本次仍可使用。")}
   };
-  $("unlock").onclick=async()=>{
+  unlockFromBill=async(pass)=>{
     try{
-      const raw=localStorage.getItem(vaultKey);if(!raw)return status("尚未保存资料。");
+      const raw=localStorage.getItem(vaultKey);if(!raw){status("尚未保存资料。");return false}
       const [salt,iv,data]=JSON.parse(raw).map(bytes);
-      const clear=await crypto.subtle.decrypt({name:"AES-GCM",iv},await keyFor($("password").value,salt),data);
+      const clear=await crypto.subtle.decrypt({name:"AES-GCM",iv},await keyFor(pass,salt),data);
       const v=JSON.parse(new TextDecoder().decode(clear));
       // Migrate the V4.2 company-only encrypted payload in memory.
       profiles=Array.isArray(v.companies)&&Array.isArray(v.people)?v:{companies:[v],people:[]};
       unlocked=true;renderProfiles({companies:profiles.companies.length?"0":"",people:profiles.people.length?"0":""});
       for(const [key,id,f] of collection)fill(f,profiles[key][$(id).value]);
-      $("password").value="";status("已解锁，可选择历史资料。");
-    }catch{status("解锁失败，请检查密码。")}
+      $("password").value="";status("已解锁，可选择历史资料。");return true;
+    }catch{status("解锁失败，请检查密码。");return false}
   };
+  $("unlock").onclick=()=>unlockFromBill($("password").value);
   for(const [key,id,f] of collection){
-    $(key==="companies"?"removeCompany":"removePerson").onclick=()=>{
+    $(key==="companies"?"removeCompany":"removePerson").onclick=async()=>{
       if(!unlocked||$(id).value==="")return status("请先解锁并选择资料。");
-      if(!confirm("移除所选资料？随后需要加密保存才生效。"))return;
+      if(!await ask("移除所选资料？随后需要加密保存才生效。"))return;
       const selected=Object.fromEntries(collection.filter(([k])=>k!==key).map(([k,s])=>[k,$(s).value]));profiles[key].splice(Number($(id).value),1);fill(f,{});renderProfiles(selected);status("已在本次移除，请加密保存使删除生效。");
     };
   }
   $("lock").onclick=()=>{profiles={companies:[],people:[]};unlocked=false;for(const [,id,f] of collection)fill(f,{});renderProfiles();$("password").value="";status("已锁定。")};
-  $("forget").onclick=()=>{if(confirm("删除本机全部加密资料？不可撤销。"))try{localStorage.removeItem(vaultKey);$("lock").click();status("已删除。")}catch{status("删除失败。")}};
+  $("forget").onclick=async()=>{if(await ask("删除本机全部加密资料？不可撤销。"))try{localStorage.removeItem(vaultKey);$("lock").click();status("已删除。")}catch{status("删除失败。")}};
 }
 export function audioControls(config) {
   let ctx, decoded = {}, loading, downloads, foundEnds = 0;

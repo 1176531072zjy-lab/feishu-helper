@@ -96,7 +96,7 @@ export function settlementGroups(rows, me) {
   const groups = new Map();
   let missing = 0;
   for (const r of rows) {
-    if (r.s !== "已完成" || r.artistUnknown || r.a.length !== 1 || r.a[0].id !== me ||
+    if (r.s !== "已完成" || r.statusUnknown || r.artistUnknown || r.a.length !== 1 || r.a[0].id !== me ||
         !Object.hasOwn(prices,r.g) || !Number.isSafeInteger(r.n) || r.n <= 0) continue;
     const reporter = r.reporter?.trim() || "", store = r.store?.trim() || "";
     if (!reporter || !store) missing++;

@@ -1,7 +1,8 @@
+import { ask } from "./dialog.js";
 import { detailAmount } from "./money.js";
 import template from "./template.js";
 import { strFromU8, strToU8, zipSync, unzipSync } from "fflate";
-import { entry, company, personal, getProfiles, stageProfiles, bytes } from "./local.js";
+import { entry, company, personal, getProfiles, stageProfiles, bytes, unlockFromBill } from "./local.js";
 import { format, cents, upper, prices } from "./money.js";
 import { chinaDay } from "./core.js";
 import {parseInvoice,extractPDF} from "./invoice.js";
@@ -108,7 +109,7 @@ export function makeDoc(v) {
   return zipSync(files);
 }
 export function setupBill(getSummary) {
-  let names=[],step=0, generation=0,initial=null;
+  let names=[],step=0,generation=0,initial=null,editing=null,approvedDifference="";
   const val=k=>$("b_"+k)?.value.trim()||"";
   const add=(parent,k,title,value="",type="text")=>{
     names.push(k);return entry(parent,"b_"+k,title,type,value??"");
@@ -126,20 +127,50 @@ export function setupBill(getSummary) {
     l.append(s);$(parent).append(l);
   }
   function addGroup(v={}){
-    const d=document.createElement("div");d.className="group-row";
-    for(const [key,ph,value] of [["label","提报人员-店铺-等级",v.label||""],["qty","张数",v.qty??""],["amount","含税金额",v.amount!=null?format(v.amount):""]]){
-      const input=document.createElement("input");input.dataset.group=key;input.placeholder=ph;input.setAttribute("aria-label",ph);input.value=value;input.maxLength=key==="label"?120:12;if(key==="amount")input.readOnly=true;
-      input.oninput=()=>{
-        const [label,qty,total]=d.querySelectorAll("input");
-        total.value=detailAmount(label.value,qty.value);
-        totalsPreview();$("verified").checked=false};d.append(input);
-    }
-    const b=document.createElement("button");b.type="button";b.setAttribute("aria-label","删除明细");b.textContent="×";b.onclick=()=>{d.remove();totalsPreview();$("verified").checked=false};d.append(b);$("groupRows").append(d);
+    const d=document.createElement("div");d.className="group-summary-row";
+    d.dataset.label=v.label||"";d.dataset.qty=String(v.qty??"");
+    const render=()=>{
+      const info=document.createElement("div");info.className="group-info";
+      const title=document.createElement("b");title.textContent=d.dataset.label||"明细待补充";
+      const detail=document.createElement("small");
+      const amount=detailAmount(d.dataset.label,d.dataset.qty);
+      detail.textContent=(d.dataset.qty||"—")+" 张"+(amount?"  ·  ¥"+amount:"");
+      info.append(title,detail);
+      const edit=document.createElement("button");edit.type="button";edit.textContent="编辑";edit.onclick=()=>openGroup(d);
+      const del=document.createElement("button");del.type="button";del.textContent="删除";del.onclick=()=>{d.remove();totalsPreview();$("verified").checked=false};
+      d.replaceChildren(info,edit,del);
+    };
+    d.renderGroup=render;render();$("groupRows").append(d);return d;
   }
+  function openGroup(row=null){
+    editing=row;
+    $("groupTitle").textContent=row?"编辑结算明细":"新增结算明细";
+    const parts=(row?.dataset.label||"").split("-");
+    $("groupReporter").value=parts.length>=3&&!parts[0].includes("待补")?parts[0]:"";
+    $("groupStore").value=parts.length>=3&&!parts.slice(1,-1).join("-").includes("待补")?parts.slice(1,-1).join("-"):"";
+    $("groupGrade").replaceChildren(new Option("请选择",""),...Object.keys(prices).map(g=>new Option(g,g)));
+    $("groupGrade").value=parts.at(-1)||"";
+    $("groupQty").value=row?.dataset.qty||"";
+    $("groupError").textContent="";updateGroup();$("groupDialog").showModal();
+  }
+  function updateGroup(){
+    const result=detailAmount("x-y-"+$("groupGrade").value,$("groupQty").value);
+    $("groupAmount").textContent=result?"¥"+result:"—";
+  }
+  $("groupGrade").onchange=$("groupQty").oninput=updateGroup;
+  $("groupCancel").onclick=$("groupClose").onclick=()=>$("groupDialog").close();
+  $("groupForm").onsubmit=e=>{
+    e.preventDefault();
+    const reporter=$("groupReporter").value.trim(),store=$("groupStore").value.trim(),grade=$("groupGrade").value,qty=$("groupQty").value;
+    const label=[reporter,store,grade].join("-");
+    if(!reporter||!store||!detailAmount(label,qty)){ $("groupError").textContent="请完整填写人员、店铺、等级与有效张数。";return; }
+    const row=editing||addGroup();row.dataset.label=label;row.dataset.qty=qty;row.renderGroup();
+    totalsPreview();$("verified").checked=false;$("groupDialog").close();
+  };
   function readGroups(){
     const out=[];
     for(const row of $("groupRows").children){
-      const label=row.querySelector('[data-group=label]').value.trim(), q=row.querySelector('[data-group=qty]').value.trim(), a=row.querySelector('[data-group=amount]').value.trim();
+      const label=row.dataset.label.trim(),q=row.dataset.qty.trim(),a=detailAmount(label,q);
       if(!label||label.includes("待补")||label.split("-").length<3||!/^[1-9]\d{0,6}$/.test(q))throw Error("请逐组核对提报人员、店铺、等级与张数。");
       const grade=label.split("-").at(-1).trim();
       const p=Object.hasOwn(prices, grade) ? prices[grade] : undefined;
@@ -161,12 +192,21 @@ export function setupBill(getSummary) {
     $("invoiceStatus").textContent=Object.keys(v).length?"已识别 "+Object.keys(v).length+" 项，请对照原票逐项核对；未识别字段需自行填写。":"未识别到可靠字段，请手动填写或粘贴可复制的发票文字。";
     $("verified").checked=false;
   }
+  function drawPreview(){
+    try{
+      const v=values(),root=$("wordPreview");if(!root)return;
+      root.replaceChildren();
+      for(const line of ["设计服务费结算单",v.start+" 至 "+v.end,"委托方："+(v.buyer||"待填写"),"服务方："+(v.name||"待填写"),...v.groups.map(g=>g.label+" · "+g.qty+" 张 · ¥"+format(g.amount)),"合计 ¥"+v.gross,"发票号码："+(v.invoice||"待填写")]){
+        const p=document.createElement("p");p.textContent=line;root.append(p)
+      }
+    }catch{}
+  }
   function show(i){
     step=i;for(let j=0;j<3;j++)$("step"+j).hidden=j!==i;
     $("steps").replaceChildren(...["结算明细","发票与资料","核对导出"].map((x,j)=>{const span=document.createElement("span");span.textContent=x;if(j===i)span.className="current";return span}));
     $("back").hidden=i===0;$("next").hidden=i===2;$("download").hidden=i!==2;$("verifyWrap").hidden=i!==2;
     $("billMsg").textContent="";$("sheet").scrollTop=0;
-    if(i===2){try{const v=values();$("reviewText").textContent=v.groups.length+" 组，共 "+v.qty+" 张，含税 ¥"+v.gross+"。"+(v.ticket?" 票面 ¥"+v.ticket+"，金额一致。":" 尚未填写票面金额。");$("missingText").textContent="待补项："+(["buyer","taxId","name","identity","personalBank","mobile","authority","invoice","issued","ticket","vat","rate","payment","files","delivered","acceptor","copies"].filter(k=>!v[k]).map(k=>$("b_"+k).closest("label").firstChild.textContent).join("、")||"无");}catch(e){$("billMsg").textContent=e.message}}
+    if(i===2){drawPreview();try{const v=values();$("reviewText").textContent=v.groups.length+" 组，共 "+v.qty+" 张，含税 ¥"+v.gross+"。"+(v.ticket?" 票面 ¥"+v.ticket+"，金额一致。":" 尚未填写票面金额。");$("missingText").textContent="待补项："+(["buyer","taxId","name","identity","personalBank","mobile","authority","invoice","issued","ticket","vat","rate","payment","files","delivered","acceptor","copies"].filter(k=>!v[k]).map(k=>$("b_"+k).closest("label").firstChild.textContent).join("、")||"无");}catch(e){$("billMsg").textContent=e.message}}
   }
   function values(){
     const v=Object.fromEntries(names.map(k=>[k,val(k)])),groups=readGroups();
@@ -176,16 +216,15 @@ export function setupBill(getSummary) {
   }
   $("export").onclick=()=>{
     const {s,label,active}=getSummary(),now=chinaDay().slice(0,7),month=now.split("-").map(Number),last=new Date(Date.UTC(month[0],month[1],0)).toISOString().slice(0,10);
-    generation++;initial=active&&s?.count&&!s.stale?s:null;names=[];$("billFields").replaceChildren();$("verified").checked=false;
+    generation++;approvedDifference="";initial=active&&s?.count&&!s.stale?s:null;names=[];$("billFields").replaceChildren();$("verified").checked=false;
     $("source").textContent=initial?(s.loading?"补读中，当前为快照。":s.complete?"":"部分核实，请先核对遗漏。")+label+" · 本人已完成 "+s.count+" 单，共 "+s.qty+" 张，含税 ¥"+format(s.amount):"未完整读取或监测已停止。请开启监测，或手动录入财务核对后的明细。";
     const p0=section(0),p1=section(1),p2=section(2);
     head(p0,"服务期间");add(p0,"start","开始日期",now+"-01","date");add(p0,"end","结束日期",last,"date");
     head(p0,"结算明细");para(p0,"按提报人员-店铺-等级汇总。同组无需逐单输入；缺失项请按实际资料补齐。");
-    const hr=document.createElement("div");hr.className="group-row group-head";for(const t of ["服务内容","张数","含税金额",""]){const span=document.createElement("span");span.textContent=t;hr.append(span)}$(p0).append(hr);
     const group=document.createElement("div");group.id="groupRows";$(p0).append(group);
     const total=para(p0,"");total.id="groupTotal";
-    if(initial?.groups?.length)initial.groups.forEach(addGroup);else addGroup();
-    button(p0,"＋ 添加汇总行",()=>addGroup());totalsPreview();
+    if(initial?.groups?.length)initial.groups.forEach(addGroup);
+    button(p0,"＋ 添加明细",()=>openGroup());totalsPreview();
     add(p0,"serial","结算单编号（如有）");
     head(p1,"导入本月发票");
     para(p1,"PDF文字在浏览器本地识别，原文件及发票内容不保存、不上传。图片与无文字扫描页按需加载本地 OCR，识别后请核对。");
@@ -201,6 +240,20 @@ export function setupBill(getSummary) {
       finally{if(gen===generation)file.value=""}
     };
     const c=company(),person=personal(),profiles=getProfiles();
+    head(p1,"历史资料");
+    const pwd=document.createElement("input");pwd.type="password";pwd.placeholder="本地资料密码";pwd.autocomplete="off";pwd.setAttribute("aria-label","历史资料密码");pwd.className="history-password";$(p1).append(pwd);
+    button(p1,"解锁并自动填充",async()=>{
+      const gen=generation,pass=pwd.value;pwd.value="";
+      if(!await unlockFromBill(pass)){if(gen===generation)st.textContent="解锁失败或尚无历史资料。";return}
+      if(gen!==generation)return;
+      const profiles=getProfiles();
+      for(const [id,list,key] of [["chooseCompany",profiles.companies,"buyer"],["choosePerson",profiles.people,"name"]]){
+        const sel=$(id);sel.replaceChildren(new Option("选择已解锁的历史资料",""),...list.map((v,i)=>new Option(v[key],String(i))));
+        sel.onchange=()=>{if(sel.value!=="")fixedFill(list[Number(sel.value)])};
+        if(list.length){sel.value="0";for(const [k,v] of Object.entries(list[0]))if($( "b_"+k)&&!val(k)&&v)$( "b_"+k).value=v}
+      }
+      st.textContent="历史资料已解锁，空白项已填充；请核对现有发票信息。";
+    });
     head(p1,"公司资料");
     select(p1,"chooseCompany","公司历史",profiles.companies.map(v=>({label:v.buyer,value:v})),fixedFill);
     select(p1,"choosePerson","个人历史",profiles.people.map(v=>({label:v.name,value:v})),fixedFill);
@@ -211,21 +264,30 @@ export function setupBill(getSummary) {
     head(p1,"票面信息");add(p1,"sellerTaxId","销售方纳税人识别号（仅核对，不作为身份证号）");add(p1,"authorityCode","代开税务机关代码（票面有则填）");add(p1,"invoice","发票号码");add(p1,"issued","开票日期","","date");add(p1,"ticket","价税合计（元）");add(p1,"vat","增值税额（免征填0）");add(p1,"rate","征收率或免税标注");
     head(p2,"核对并补充");const rev=para(p2,"");rev.id="reviewText";const miss=para(p2,"");miss.id="missingText";
     add(p2,"payment","财务确认的实付金额（元）");add(p2,"files","实际源文件份数");add(p2,"delivered","交付验收日期","","date");add(p2,"acceptor","实际验收人");add(p2,"copies","结算单份数");
+    const preview=document.createElement("details");preview.className="bill-preview";const labelEl=document.createElement("summary");labelEl.textContent="预览结算内容（选看）";const content=document.createElement("div");content.id="wordPreview";preview.append(labelEl,content);$(p2).append(preview);
     para(p2,"未知项目可留空，由本人或财务确认；签字、盖章、付款流水不自动生成。");
     $("sheet").showModal();show(0);
   };
   $("back").onclick=()=>show(step-1);
-  $("next").onclick=()=>{
+  $("next").onclick=async()=>{
     try{
       const v=values();
       if(!v.start||!v.end||v.start>v.end)throw Error("请核对服务日期。");
-      if(initial&&(Number(v.qty)!==initial.qty||cents(v.gross)!==initial.amount)&&!confirm("明细合计与本次自动统计不同，确认使用人工核对后的金额？"))return;
-      if(step===1&&v.ticket&&cents(v.ticket)!==cents(v.gross))throw Error("票面与结算相差 ¥"+format(Math.abs(cents(v.ticket)-cents(v.gross)))+"，请修改票面金额或返回明细。");
-      show(step+1);
+      if(initial&&(Number(v.qty)!==initial.qty||cents(v.gross)!==initial.amount)){
+        const key=v.qty+":"+v.gross;
+        if(approvedDifference!==key){
+          if(!await ask("明细合计 ¥"+v.gross+"，自动统计 ¥"+format(initial.amount)+"。确认使用人工核对后的金额？"))return;
+          approvedDifference=key;
+        }
+      }
+      if(step===1&&v.ticket&&cents(v.ticket)!==cents(v.gross))throw Error("金额不一致｜结算 ¥"+v.gross+"，发票 ¥"+v.ticket+"，差额 ¥"+format(Math.abs(cents(v.ticket)-cents(v.gross)))+"。请修改票面金额或返回明细。");
+      if($("sheet").open)show(step+1);
     }catch(e){$("billMsg").textContent=e.message}
   };
   $("close").onclick=()=>$("sheet").close();
-  $("sheet").onclose=()=>{generation++;$("billFields").replaceChildren();names=[];initial=null};
+  $("bill").addEventListener("input",()=>{$("verified").checked=false;drawPreview()});
+  $("verified").addEventListener("input",e=>e.stopPropagation());
+  $("sheet").onclose=()=>{if($("groupDialog").open)$("groupDialog").close();generation++;$("billFields").replaceChildren();names=[];initial=null};
   $("bill").onsubmit=e=>{
     e.preventDefault();if(step!==2)return;
     try{

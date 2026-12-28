@@ -6,38 +6,44 @@
     <meta name="referrer" content="no-referrer" />
     <meta name="description" content="飞书个人订单监测" />
     <title>个人接单助手</title>
-    <script type="module" crossorigin src="./assets/index-BQ_cPTTV.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-D1JkRh92.css">
+    <script type="module" crossorigin src="./assets/index-Bs_8bR3S.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-B3WUzQSK.css">
   </head>
   <body>
     <main>
       <header>
         <div class="brand"><div class="mark" aria-hidden="true">◎</div><div>
           <div class="title-row"><h1>个人接单助手</h1><span id="state" class="pill">已停止</span><span tabindex="0" role="img" aria-label="监测说明" title="启动后自动检查订单。后台休眠、断网或权限变化可能延迟提醒。">ⓘ</span></div>
-          <p>V4.5 · 飞书多维表格</p></div></div>
+          <p>V4.6.1 · 飞书多维表格</p></div></div>
         <div class="head-actions">
           <button id="toggle" class="icon-btn" title="启动监测" aria-label="启动监测" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 3v9M6.6 6.7a8 8 0 1 0 10.8 0"/></svg></button>
 
         </div>
       </header>
       <div id="monitorPage" class="page">
-        <section class="connection"><div class="section-head"><p id="table">正在连接数据表…</p><strong id="daily">— / 3</strong></div><progress id="quotaProgress" max="3" aria-label="今日自动接单"></progress>
-          <p id="detail">点击电源开始监测。</p>
-          <button id="identify" class="link" hidden>核对身份</button><div class="stats">
-            <article><label>已扫描</label><strong id="total">—</strong><small>条记录</small></article>
-            <article><label>可领取</label><strong id="available">—</strong><small>条订单</small></article>
-            <article><label>预计税后收入</label><strong id="income">—</strong><small id="captext">当前表格</small></article>
+        <section class="connection"><div class="section-head"><p id="table">正在连接数据表…</p></div>
+          <div class="mode-wrap" id="modeWrap"><button id="modeTrigger" type="button" class="mode-trigger" aria-expanded="false" aria-controls="modeMenu"><span class="mode-dot"></span><span id="modeLabel">已停止</span><span class="chevron" aria-hidden="true">⌄</span></button>
+            <div id="modeMenu" class="mode-menu" hidden></div>
+            <select id="modeSelect" aria-label="运行模式" hidden><option value="notice">监测</option><option value="manual">辅助接单</option><option value="auto" disabled>自动接单（未开放）</option></select>
           </div>
+          <div class="stats">
+            <article class="metric"><label>今日自动接单</label><strong id="daily">— / 3</strong><progress id="quotaProgress" max="3" aria-label="今日自动接单"></progress></article>
+            <article class="metric" id="incomeCard"><label>本月预计收入</label><strong id="income">—</strong><small id="captext"></small><button id="incomeReview" class="income-overlay" aria-label="进入收入核对" hidden><span id="incomeBadge" class="income-badge"></span></button></article>
+          </div>
+          <p class="scan-summary">已扫描 <span id="total">—</span> 条</p><p id="detail" class="hint">点击电源开始监测。</p>
+          <button id="identify" class="link" hidden>核对身份</button>
         </section>
         <section>
-          <div class="section-head"><h2>待领取订单</h2><select id="modeSelect" aria-label="运行模式"><option value="notice">监测</option><option value="manual">辅助</option><option value="auto" disabled>自动（关闭）</option></select></div>
-          <p class="flag" role="status" id="claimNote" hidden></p><button id="resolve" class="flag" hidden>核对异常</button>
-<div id="follow" hidden><span id="target"></span><button id="confirmNative">已提交，核对结果</button><button id="dismissNative" aria-label="未提交，关闭" title="未提交，关闭">×</button></div><p class="hint" id="quota-note"></p><p class="hint" id="write-note">请在飞书侧边栏连接数据表。</p>
-          <button class="flag" id="incomeReview" hidden></button><button id="review" hidden>复核异常领取</button>
-          <span id="queue-count" hidden></span>
+          <div class="section-head"><h2>待领取订单（<span id="available">—</span>）</h2></div>
+          <button id="resolve" class="claim-alert" hidden><span><b>领取结果待核对</b><small id="claimIssueDetail"></small></span><strong>去核对</strong></button>
+          <p class="flag" role="status" id="claimNote" hidden></p>
+          <div id="follow" hidden><span id="target"></span><button id="confirmNative">已提交，核对结果</button><button id="dismissNative" aria-label="未提交，关闭" title="未提交，关闭">×</button></div>
           <div id="queue" class="items"><p class="empty">等待表格数据</p></div>
+          <p class="hint" id="quota-note"></p><p class="hint" id="write-note"></p><button id="review" hidden>复核历史领取</button>
+          <span id="queue-count" hidden></span>
         </section>
       </div>
+      <div id="incomePage" class="page" hidden><section><div class="section-head"><button id="issuesClose" class="back-button" aria-label="返回监测">← 返回</button><h2>收入核对</h2></div><div class="income-summary"><small>本月已核实金额</small><strong id="issueAmount">—</strong><span id="issueCount"></span></div><p class="hint" id="issueNote">仅修正本地统计，不修改表格。</p><div id="issueRows"></div></section></div>
       <div id="logsPage" class="page" hidden><section><div class="section-head"><h2>监测日志</h2><button class="link" id="clear">清空</button></div><p class="hint" id="logNote">本地保留最近72小时</p><div id="log" class="logs" aria-live="polite"></div></section></div>
       <div id="settlementPage" class="page" hidden>
         <section class="settle"><h2>月度结算</h2><strong id="settlementIncome" class="large-money">—</strong><p class="hint" id="summary">仅统计当前表格中本人已完成的订单</p><button class="primary" id="export">导出月度结算单</button></section>
@@ -53,15 +59,14 @@
         </details></section>
       </div>
       <section id="settingsPage" class="page" hidden><div class="section-head"><h2>设置</h2></div>
-      <label class="field-label">监测等级</label><div id="grades" class="grades"></div>
+      <details class="settings-group"><summary>监测等级</summary><div id="grades" class="grades"></div></details><details class="settings-group"><summary>声音提醒</summary>
       <div class="setting"><label for="audio">声音提醒</label><input id="audio" type="checkbox" checked/></div>
       <div class="setting"><label for="found">新订单</label><input id="found" type="checkbox"/></div>
       <div class="setting"><label for="success">领取成功</label><input id="success" type="checkbox"/></div>
       <div class="setting"><label for="conflict">领取异常</label><input id="conflict" type="checkbox"/></div>
-      <div class="setting"><label for="desktop">桌面通知（如支持）</label><input id="desktop" type="checkbox" checked/></div>
-      <div class="setting"><label for="muteFull">自动额度满后静音</label><input id="muteFull" disabled type="checkbox" checked/></div>
-      <button id="test">测试提醒</button><p class="hint" id="soundNote">发现、成功、异常依次试听。</p><p class="hint" id="feedback" role="status"></p>
-      <p class="hint">事件触发检查，约每15秒补查。</p><h3>本次启动</h3><p class="hint" id="timings"></p>
+      <button id="test">测试提醒</button><p class="hint" id="soundNote">发现、成功、异常依次试听。</p><p class="hint" id="feedback" role="status"></p></details><details class="settings-group"><summary>通知与额度</summary><div class="setting"><label for="desktop">桌面通知（如支持）</label><input id="desktop" type="checkbox" checked/></div>
+      <div class="setting"><label for="muteFull">自动额度满后静音</label><input id="muteFull" type="checkbox" checked/></div>
+      </details><details class="settings-group"><summary>插件头像</summary><label class="entry">选择本地图片<input id="avatarFile" type="file" accept="image/png,image/jpeg,image/webp"></label><button id="avatarReset" class="link">恢复默认头像</button><p class="hint" id="avatarNote">头像只保存在本机，不上传。</p></details><details class="settings-group"><summary>运行诊断</summary><p class="hint">事件触发检查，约每15秒补查。</p><p class="hint" id="timings"></p></details>
     </section><footer>数据仅在浏览器内处理。关闭页面即停止，后台休眠或断网时可能延迟。</footer>
       <nav class="tabs" aria-label="主导航">
         <button data-tab="monitor" aria-current="page"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="m12 12 7-7"/></svg>监测</button>
@@ -75,13 +80,15 @@
 <p class="hint">可选择截图作本地对照。历史姓名只供核对，收入统计须重新连接并验证账号。</p>
 <input id="referenceFile" type="file" accept="image/png,image/jpeg,image/webp" aria-label="对照截图" style="max-width:100%"><img id="reference" alt="" style="max-width:100%">
 <label class="entry">画师名称<input id="alias"></label><button id="matchHistory">匹配历史</button><p id="historyResult"></p><button id="identityRetry" class="primary">重新连接</button></dialog>
-<dialog id="resolution"><h2>领取核对</h2><p id="resolutionText"></p><button id="resolutionLocate" title="定位订单" aria-label="定位订单">◎</button>
-<label class="entry">失败原因（选填）<input id="reason" maxlength="80"></label><button id="yesClaim">已领取成功</button><button id="noClaim">未领取成功</button><button id="later">稍后处理</button></dialog>
-<dialog id="issues"><div class="section-head"><h2>收入核对</h2><button id="issuesClose" aria-label="关闭" title="关闭">×</button></div><p class="hint" id="issueNote"></p><div id="issueRows"></div></dialog><dialog id="sheet">
+<dialog id="resolution"><div class="modal-head"><h2>领取结果核对</h2><button class="close-button" id="resolutionClose" aria-label="关闭">×</button></div><p id="resolutionText"></p><button id="resolutionLocate" class="secondary wide">定位订单</button>
+<div class="claim-options"><label class="choice"><input type="radio" name="claimResult" id="yesClaim">已领取成功</label><label class="choice"><input type="radio" name="claimResult" id="noClaim">未领取成功</label></div>
+<div id="failureReasons" hidden><label class="choice"><input type="radio" name="failureReason" value="画师仍为空">画师仍为空</label><label class="choice"><input type="radio" name="failureReason" value="已被他人领取">已被他人领取</label><label class="choice"><input type="radio" name="failureReason" value="其他原因">其他原因</label><textarea id="reason" placeholder="填写实际原因" aria-label="其他原因" maxlength="160" hidden></textarea></div>
+<p class="hint" id="resolutionError" role="status"></p><div class="wizard-actions"><button id="later" class="secondary">稍后处理</button><button id="confirmResult" class="primary">确认结果</button></div></dialog>
+<dialog id="sheet">
       <form id="bill" autocomplete="off">
-        <div class="section-head">
+        <div class="modal-head">
           <h2>导出月度结算单</h2>
-          <button type="button" class="link" id="close">关闭</button>
+          <button type="button" class="close-button" id="close" aria-label="关闭">×</button>
         </div>
         <p id="source"></p>
         <p class="hint">
@@ -99,5 +106,8 @@
         <div class="wizard-actions"><button type="button" id="back">上一步</button><button type="button" class="primary" id="next">下一步</button><button class="primary" type="submit" id="download" hidden>下载 Word 结算单</button></div>
       </form>
     </dialog>
+    <dialog id="groupDialog"><form id="groupForm"><div class="modal-head"><h2 id="groupTitle">新增结算明细</h2><button type="button" class="close-button" id="groupClose" aria-label="关闭">×</button></div><label class="entry">提报人员<input id="groupReporter" maxlength="60" required></label><label class="entry">店铺<input id="groupStore" maxlength="60" required></label><div class="income-edit"><label class="entry">等级<select id="groupGrade" required></select></label><label class="entry">张数<input id="groupQty" type="number" min="1" max="9999999" step="1" required></label><strong id="groupAmount">—</strong></div><p id="groupError" role="alert"></p><div class="wizard-actions"><button type="button" id="groupCancel">取消</button><button class="primary" type="submit">确认</button></div></form></dialog>
+    <dialog id="formalTestDialog"><div class="modal-head"><h2>选择正式表测试订单</h2><button id="formalTestClose" class="close-button" aria-label="关闭">×</button></div><p id="formalTestNote"></p><div id="formalTestRows"></div><div class="wizard-actions"><button id="formalTestCancel">取消</button><button id="formalTestOK" class="primary" disabled>确认开启测试</button></div></dialog>
+    <dialog id="confirmDialog"><div class="modal-head"><h2>请确认</h2><button id="confirmClose" class="close-button" aria-label="关闭">×</button></div><p id="confirmMessage"></p><div class="wizard-actions"><button id="confirmCancel">取消</button><button id="confirmOK" class="primary">确认</button></div></dialog>
   </body>
 </html>

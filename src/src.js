@@ -1,3 +1,7 @@
+import { FORMAL_TEST_LIMIT, FORMAL_TEST_NAME, readFormalAttempts, reserveFormalAttempt, formalSelectionAllowed, chooseFormalRows } from "./formal-test.js";
+import { createExperimentalTestAssign } from "./test-writer.js";
+import { allowedTestTable, experimentalTestAssign } from "./test-writer.js";
+import { ask } from "./dialog.js";
 import { setupFollowUp } from "./follow.js";
 import { setupIdentity } from "./identity.js";
 import { reviewRows, contextMatches } from "./review.js";
@@ -80,9 +84,30 @@ let table,
   ledgerBase = "",
   storageOK = false, ordinals = new Map(), connecting = false;
 const { enable: enableAudio, play: beep } = audioControls(config);
-// Only a verified server-side conditional writer can enable claims.
-const assign = null;
+// Formal tests only for explicitly selected, authorized records, in foreground.
+let testConsent=false, formalConsent=null;
+const formalTable=()=>!testOnly&&tableName===FORMAL_TEST_NAME;
+function formalUsed(){try{return readFormalAttempts(scoped)}catch{return null}}
+const formalCap=()=>formalUsed()?.length??FORMAL_TEST_LIMIT;
+const formalValid=id=>formalSelectionAllowed({name:tableName,scope:ledgerBase,consent:formalConsent,recordId:id,active:active&&mode==="auto"&&testConsent,visible:!document.hidden,day:chinaDay()});
+const formalAssign=createExperimentalTestAssign((id,name)=>id===tableId&&name===FORMAL_TEST_NAME&&!!formalConsent);
+const assign=(request)=>{
+  const personal=testOnly, consent=formalConsent, scope=ledgerBase, token=epoch;
+  return (personal?experimentalTestAssign:formalAssign)(request,{sdk:bitable,table,scope,scopeKey,valid:()=>testConsent&&active&&writeBusy&&mode==="auto"&&selfId===request.identity&&tableId===request.tableId&&scope===ledgerBase&&token===epoch&&(personal?testOnly:consent===formalConsent&&formalValid(request.recordId))});
+};
+function autoReason(l){
+  if(!testOnly&&!formalTable())return "非指定测试表禁止自动接单";
+  if(formalTable()&&(!formalUsed()||formalCap()>=FORMAL_TEST_LIMIT))return "正式表两单测试额度已用完或不可用";
+  if(formalTable()&&document.hidden)return "请保持正式表在前台";
+  if(!active||!scanned||!selfId)return "等待首次完整扫描";
+  if(!storageOK||!l)return "本地额度不可用";
+  if(rows.noTotal||rows.some(r=>r.s==="待领取"&&r.artistUnknown&&!r.artistSkipped))return "候选记录不完整";
+  if(blocked(l)||follow.hasPending())return "领取结果待核对";
+  if(quota(l)>=CAP)return "今日额度已满";
+  return "";
+}
 let billReady;
+let incomeJob = null, issuePageOpen = false;
 function initBill() {
   billReady ??= import("./bill.js").then(({ setupBill }) => {
     setupBill(() => ({ s: accountSummary, label: tableName, active }));
@@ -136,6 +161,7 @@ function reloadLogs(){
   drawLogs();
 }
 function log(message, recordId) {
+  if(!scoped)return;
   try {logCache=appendLog(scoped,message,Date.now(),recordId)}
   catch {logCache=pruneLogs([{at:Date.now(),message},...logCache]);$("logNote").textContent="本地存储不可用，日志仅本次有效"}
   drawLogs();
@@ -157,9 +183,11 @@ function timings(){
 }
 function showTab(tab){
   if(tab==="settings") timings();
-  for(const id of ["monitor","logs","settlement","settings"]) $(""+id+"Page").hidden=id!==tab;
+  issuePageOpen=tab==="income";
+  for(const id of ["monitor","logs","settlement","settings","income"]) $(""+id+"Page").hidden=id!==tab;
   for(const btn of document.querySelectorAll("[data-tab]")) {if(btn.dataset.tab===tab)btn.setAttribute("aria-current","page");else btn.removeAttribute("aria-current")}
   if(tab==="logs")reloadLogs();
+  if(tab==="income")drawIncomeReview();
   if(tab==="settlement") { initBill(); setupCompanyOnce(); }
 }
 document.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>showTab(b.dataset.tab));
@@ -176,15 +204,17 @@ function state(s, cls = "") {
 }
 function setMode(m) {
   mode = m;
+  if(m!=="auto"){testConsent=false;formalConsent=null;}
   $("modeSelect").value=m;
   render();
 }
 function rollDay() {
   const d = chinaDay();
   if (day !== d) {
+    if(formalConsent){setMode("notice");log("正式表测试跨日，已停止。")}
     day = d;
-    setMode("notice");
-    log("新的一天，自动接单仍关闭。");
+    lastFingerprint="";
+    log("新的一天，自动额度已刷新。");
   }
 }
 function popup(title, body) {
@@ -208,9 +238,13 @@ async function openRecord(recordId){
   try{
     if(!await contextMatches(bitable,selfId,scopeKey,ledgerBase))throw Error();
     if(await bitable.ui.showRecordDetailDialog({tableId,recordId})===false)throw Error();
-  }catch{alert("请在当前表核对记录 ID "+recordId)}
+  }catch{log("定位失败，请在当前表核对记录。",recordId)}
 }
-const follow=setupFollowUp({context:()=>({storage:scoped,user:selfId,table,fields,active,verify:()=>contextMatches(bitable,selfId,scopeKey,ledgerBase)}),open:openRecord,notify,log});
+const follow=setupFollowUp({onChange:()=>render(),resolveAuto:(issue,result)=>{
+  const d=issue.day||day,l=ledger(d);
+  if(!l[issue.id]||!["pending","failed"].includes(l[issue.id].state))throw Error("额度记录不存在");
+  l[issue.id].state=result==="yes"?"confirmed":"skipped";storeLedger(l,d);
+},context:()=>({storage:scoped,user:selfId,table,fields,active,verify:()=>contextMatches(bitable,selfId,scopeKey,ledgerBase)}),open:openRecord,notify,log});
 let locating = false;
 function warnClaim(message){
   $("claimNote").hidden=false;
@@ -218,7 +252,7 @@ function warnClaim(message){
   log("定位未完成，请核对订单。");
 }
 function render() {
-  let candidates = rows.filter((r) => eligible(r, config.grades));
+  let candidates = rows.filter((r) => eligible(r, config.grades) && !follow.isPending(r.id));
   candidates.sort((a,b)=>(ordinals.get(a.id)??Infinity)-(ordinals.get(b.id)??Infinity));
   let l = null;
   try {
@@ -234,31 +268,39 @@ function render() {
   $("summary").textContent = display.detail;
   if(accountSummary?.stale) $("captext").textContent="缓存 · 上次小计";
   else if(accountSummary?.complete) $("captext").textContent="实时 · 当前表";
-  $("income").closest("article").querySelector("label").textContent =
-    accountSummary && (!accountSummary.complete||accountSummary.local) && accountSummary.count ? "已核实收入" : "预计税后收入";
+  $("income").closest("article").querySelector("label").textContent = "本月预计收入";
   powerUI();
   const issues=accountSummary?.issues||[];
   $("incomeReview").hidden=!issues.length||!!accountSummary?.stale||!!accountSummary?.loading;
-  $("incomeReview").textContent=issues.length+" 条待核对";
+  $("incomeBadge").textContent=issues.length>99?"99+":String(issues.length);
+  $("incomeReview").setAttribute("aria-label",issues.length+" 笔收入待核对");
+  $("incomeCard").classList.toggle("needs-review",!$("incomeReview").hidden);
+  if(issuePageOpen){$("issueAmount").textContent=accountSummary?"¥"+(accountSummary.amount/100).toFixed(2):"—";$("issueCount").textContent=issues.length+" 笔待核对";}
   if(accountSummary?.adjusted?.length) $("captext").textContent="含本地修正";
   const block = modeReason({active, scanned, identity:selfId}, "manual");
-  const autoBlock = "自动接单已关闭";
-  $("review").hidden = writeBusy || !testOnly || !l || !blocked(l);
+  const autoBlock = autoReason(l);
+  $("review").hidden = writeBusy || (!testOnly&&!formalTable()) || !l || !blocked(l);
   $("review").disabled = writeBusy || busy;
-  $("daily").textContent = (l ? quota(l) : "—")+" / "+CAP+" · 已关闭";
-  $("quotaProgress").value=l?quota(l):0;
-  $("quota-note").textContent = block || (mode === "manual" ? "定位后核对画师为空、状态待领取，再在飞书中选择本人。" : "选择辅助可定位订单并手动领取。");
+  const formal=formalTable(), used=formalUsed();
+  $("daily").parentElement.querySelector("label").textContent=formal?"正式测试次数":"今日自动接单";
+  $("daily").textContent = (formal?(used?used.length:"—"):(l?quota(l):"—"))+" / "+(formal?FORMAL_TEST_LIMIT:CAP);
+  $("quotaProgress").max=formal?FORMAL_TEST_LIMIT:CAP;
+  $("quotaProgress").value=formal?(used?.length||0):(l?quota(l):0);
+  $("quota-note").textContent = formal&&used?.length>=FORMAL_TEST_LIMIT?"正式表两单测试额度已用完，自动写入已停止。":mode==="auto"&&l&&quota(l)>=CAP?"今日自动额度已满，手动领取不受限。":mode === "manual" && !block ? "定位后可在飞书中领取并核对结果。" : "";
   if (accountSummary && !accountSummary.stale && !accountSummary.complete && accountSummary.count) {
     $("captext").textContent = display.hint + (accountSummary.loading ? " · 补读中" : " · 待核对");
   }
   $("write-note").textContent = !table ? "请在飞书侧边栏连接数据表。"
     : !selfId ? "无法识别本人，收入和领取已暂停。"
+    : formalTable() ? (mode==="auto"?"正式表受控测试 · 仅选定订单 · 保持前台":"正式表 · 自动测试需选定订单并确认")
     : !testOnly ? "插件只读，领取由本人在飞书完成。"
-    : "测试表 · 仅在飞书详情中手动测试。";
+    : mode==="auto"?"测试表自动领取 · 无跨账号原子保护":"个人测试表 · 可手动测试。";
   $("queue-count").textContent = candidates.length + " 条";
   for (const option of $("modeSelect").options) {
     option.disabled = option.value === "auto" ? !!autoBlock : option.value === "manual" && !!block;
+    if(option.value==="auto")option.textContent=testOnly?"自动接单（测试）":formalTable()?"自动接单（正式表两单测试）":"自动接单（未开放）";
   }
+  renderMode();
   const q = $("queue");
   q.replaceChildren();
   if (!candidates.length) {
@@ -279,42 +321,64 @@ function render() {
     size.textContent = ordinals.has(r.id) ? "待领取 · 视图组内第 " + ordinals.get(r.id) + " 条" : "待领取 · 行号未核实";
     if(ordinals.has(r.id)) label.append(size);
     item.append(b, label);
-    if (mode === "manual") {
-      let btn = document.createElement("button");
-      btn.title="定位订单";btn.setAttribute("aria-label","定位订单 "+r.g+" 级");
-      btn.innerHTML=`<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="7"/><path d="M12 1v6m0 10v6M1 12h6m10 0h6"/></svg>`;
-      btn.className = "primary";
-      btn.disabled =
-        !!block || locating;
-      btn.onclick = () => manual(r);
-      item.append(btn);
+    const btn=document.createElement("button");
+    btn.textContent="定位"; btn.title="定位订单"; btn.setAttribute("aria-label","定位订单 "+r.g+" 级");
+    btn.disabled=!!block||locating;
+    btn.onclick=()=>manual(r,!testOnly&&mode==="manual");
+    item.append(btn);
+    if(testOnly && (mode==="manual"||mode==="auto")){
+      const claimButton=document.createElement("button");claimButton.className="primary";
+      claimButton.textContent="领取";claimButton.title="打开飞书详情并手动提交，不自动写入";
+      claimButton.disabled=!!block||locating||follow.hasPending();
+      claimButton.onclick=()=>manual(r,true);
+      item.append(claimButton);
     }
     q.append(item);
   }
 }
 let lastLoggedAmount=null;
-$("incomeReview").onclick=()=>{
-  const scope=ledgerBase, user=selfId, store=scoped, snapshot=accountSummary;
-  const verify=async()=>scope===ledgerBase && store && await contextMatches(bitable,user,scopeKey,scope) && scope===ledgerBase;
-  reviewRows($("issueRows"),snapshot.issues.map(r=>({...r,ordinal:ordinals.get(r.id)})),async r=>{
-    try{
-      if(!await verify())throw Error();
-      await bitable.ui.showRecordDetailDialog({tableId,recordId:r.id});
-    }catch{$("issueNote").textContent="请在当前表核对记录 ID "+r.id}
+function drawIncomeReview(){
+  const scope=ledgerBase,user=selfId,store=scoped,snapshot=accountSummary;
+  const verify=async()=>scope===ledgerBase&&store&&await contextMatches(bitable,user,scopeKey,scope)&&scope===ledgerBase;
+  $("issueAmount").textContent=snapshot?"¥"+(snapshot.amount/100).toFixed(2):"—";
+  $("issueCount").textContent=(snapshot?.issues?.length||0)+" 笔待核对";
+  $("issueNote").textContent="仅修正本地统计，不修改表格。";
+  reviewRows($("issueRows"),(snapshot?.issues||[]).map(r=>({...r,ordinal:ordinals.get(r.id)})),async r=>{
+    try{if(!await verify())throw Error();await bitable.ui.showRecordDetailDialog({tableId,recordId:r.id})}
+    catch{$("issueNote").textContent="无法定位，请确认当前表。"}
   },async(r,fix)=>{
     try{
-      if(!active || !await verify())throw Error();
+      if(!active||!await verify())throw Error();
       const [a,status]=await withTimeout(Promise.all([table.getCellValue(fields.a,r.id),table.getCellString(fields.s,r.id)]),5000);
-      if(!active || scope!==ledgerBase || users(a).length!==1 || users(a)[0].id!==user || normalize(status)!=="已完成")throw Error();
+      if(!active||scope!==ledgerBase||users(a).length!==1||users(a)[0].id!==user||normalize(status)!=="已完成")throw Error();
       if(fix)store.setItem("fix:"+r.id,JSON.stringify(fix));else store.removeItem("fix:"+r.id);
-      store.removeItem("income");
-      $("issues").close();lastFingerprint="";refreshSummary(rows);log("已更新本地收入核对。");
-    }catch{$("issueNote").textContent="无法核实账号、订单或本地存储，请启动监测后重试。"}
+      store.removeItem("income");lastFingerprint="";
+      await refreshSummary(rows);log("已更新本地收入核对。");
+      if(issuePageOpen&&scope===ledgerBase)drawIncomeReview();
+      return true;
+    }catch{$("issueNote").textContent="无法核实账号、订单或本地存储，请启动监测后重试。";return false}
   });
-  $("issueNote").textContent="仅修正本地统计，不修改表格。";
-  $("issues").showModal();
-};
-$("issuesClose").onclick=()=>$("issues").close();
+}
+$("incomeReview").onclick=()=>showTab("income");
+$("issuesClose").onclick=()=>showTab("monitor");
+let modeMenuOpen=false;
+function renderMode(){
+  const label={notice:"监测中",manual:"辅助接单中",auto:"自动接单中"};
+  $("modeLabel").textContent=active?label[mode]:"已停止";
+  $("modeTrigger").classList.toggle("inactive",!active);
+  $("modeTrigger").classList.toggle("warning",active&&!scanned&&$("state").classList.contains("err"));
+  $("modeTrigger").setAttribute("aria-expanded",String(modeMenuOpen));
+  $("modeMenu").hidden=!modeMenuOpen;
+  if(!modeMenuOpen)return;
+  $("modeMenu").replaceChildren(...Array.from($("modeSelect").options,o=>{
+    const b=document.createElement("button");b.type="button";b.disabled=o.disabled;
+    b.setAttribute("aria-current",String(o.value===mode));b.textContent=o.textContent+(o.value===mode?"  ✓":"");
+    b.onclick=()=>{modeMenuOpen=false;$("modeSelect").value=o.value;$("modeSelect").onchange();renderMode()};return b;
+  }));
+}
+$("modeTrigger").onclick=()=>{modeMenuOpen=!modeMenuOpen;renderMode()};
+document.addEventListener("pointerdown",e=>{if(modeMenuOpen&&!$("modeWrap").contains(e.target)){modeMenuOpen=false;renderMode()}});
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&modeMenuOpen){modeMenuOpen=false;renderMode();$("modeTrigger").focus()}});
 let lastFingerprint = "",
   lastSummaryTime = 0;
 function refreshSummary(fresh) {
@@ -324,6 +388,7 @@ function refreshSummary(fresh) {
     selfId, !!fresh.noTotal, done.map((r) => [
       r.id,
       r.s,
+      r.statusUnknown,
       r.g,
       r.n,
       r.artistUnknown,
@@ -340,7 +405,7 @@ function refreshSummary(fresh) {
   const rev = ++revision;
   const valid = () => rev === revision && active;
   const started = performance.now();
-  calculateIncome(done, table, fields, selfId, valid, (result) => {
+  const job=calculateIncome(done, table, fields, selfId, valid, (result) => {
     if(result.loading && (accountSummary?.stale || accountSummary?.timedOut) && accountSummary.count>result.count) return;
     if(result.loading && !performance.getEntriesByName("subtotal").length) performance.measure("subtotal",{start:started});
     accountSummary = fresh.noTotal ? { ...result, complete: false } : result;
@@ -359,7 +424,11 @@ function refreshSummary(fresh) {
       }
     }
     render();
+    if(issuePageOpen&&!$("issueRows").querySelector("input,select"))drawIncomeReview();
   },18000,scoped,(name,e)=>log(failure("补读 "+name,e)));
+  incomeJob=job;
+  job.finally(()=>{if(incomeJob===job)incomeJob=null});
+  return job;
 }
 function schedule(delay = 15000) {
   clearTimeout(timer);
@@ -377,6 +446,7 @@ function changed() {
 async function scan() {
   firstEvent = 0;
   if (!active || !table || busy || writeBusy) return;
+  if(incomeJob){schedule(750);return;}
   rollDay();
   let token = epoch, stage="扫描 getSelection / getFieldMetaList";
   busy = true;
@@ -397,6 +467,7 @@ async function scan() {
       rows = [];
       scanned = false;
       setMode("notice");
+      changeScope("");
       log("扫描 getBaseUserId · 身份变化或不可用，重新连接。");
       state("身份待确认", "err");
       $("detail").textContent = "账号已变更或读取失败，正在重新连接。";
@@ -439,7 +510,7 @@ async function scan() {
     }
     if (previous === null) log("基线完成，存量订单不弹提醒。");
     else {
-      let matched = changes(previous, rows, config.grades);
+      let matched = changes(previous, rows, config.grades).filter(r=>!follow.isPending(r.id));
       if (matched.length) {
         let counts = {};
         for (let r of matched) counts[r.g] = (counts[r.g] || 0) + 1;
@@ -469,17 +540,20 @@ async function scan() {
       "最近检查 " +
       new Date().toLocaleTimeString("zh-CN") +
       " · " +
-      (testOnly ? "测试数据表" : "只读监测") +
+      (testOnly ? "测试数据表" : formalTable()&&mode==="auto"?"正式表受控测试":"只读监测") +
       (unknown ? " · 已排除 " + unknown + " 条未知候选" : "");
     if (fresh.noTotal && mode === "auto") setMode("notice");
-    if (mode === "auto" && testOnly && assign) {
+    if (mode === "auto" && (testOnly||formalConsent) && testConsent && !follow.hasPending()) {
       const l = ledger();
-      if (blocked(l) || quota(l) >= CAP) setMode("notice");
+      if (blocked(l)) setMode("notice");
+      else if(formalConsent&&(formalCap()>=FORMAL_TEST_LIMIT||document.hidden||formalConsent.day!==day)){setMode("notice");log("正式表受控测试已停止。")}
+      else if(quota(l)>=CAP){if(formalConsent)setMode("notice")}
       else if (!unknown) {
         const next = rows.find(
-          (r) => eligible(r, config.grades) && canAttempt(l, r.id, "auto"),
+          (r) => eligible(r, config.grades) && canAttempt(l, r.id, "auto") && (testOnly||(formalValid(r.id)&&!formalUsed()?.includes(r.id))),
         );
         if (next) await claim(next.id, "auto", token);
+        else if(formalConsent){setMode("notice");log("选定测试订单已处理或不再符合领取条件，停止自动测试。");}
       } else {
         setMode("notice");
         log("候选归属读取异常，已停止自动测试。");
@@ -491,7 +565,6 @@ async function scan() {
       lastFingerprint = "";
       if (accountSummary) accountSummary = { ...accountSummary, complete: false, loading: false, stale: true };
       scanned = false;
-      rows = [];
       if (mode === "auto") setMode("notice");
       state("读取异常", "err");
       $("detail").textContent = "检查未完成，保留上次已核实金额，稍后重试。";
@@ -507,8 +580,8 @@ async function scan() {
 
 async function claim(id, kind, token) {
   if (
-    !assign ||
-    !testOnly ||
+    !testConsent ||
+    (!testOnly&&!formalValid(id)) ||
     !selfId ||
     !active ||
     mode !== kind ||
@@ -516,6 +589,7 @@ async function claim(id, kind, token) {
     !storageOK
   )
     return;
+  const claimScope=ledgerBase,claimDay=day,personal=testOnly,consent=formalConsent,store=scoped,claimTable=table,claimFields=fields;let attempted=false;
   writeBusy = true;
   render();
   try {
@@ -530,24 +604,27 @@ async function claim(id, kind, token) {
         rollDay();
         const d = day,
           l = ledger(d);
-        if (!canAttempt(l, id, kind)) {
+        if (!canAttempt(l, id, kind)||(!personal&&(consent!==formalConsent||!formalValid(id)||formalCap()>=FORMAL_TEST_LIMIT))) {
           if (kind === "auto") setMode("notice");
           return;
         }
-        const [selection, who, name, g, s, a, meta] = await withTimeout(Promise.all([
+        const [selection, who, name, g, s, a, meta, n] = await withTimeout(Promise.all([
           bitable.base.getSelection(),
           bitable.bridge.getBaseUserId(),
-          table.getName(),
-          table.getCellString(fields.g, id),
-          table.getCellString(fields.s, id),
-          table.getCellValue(fields.a, id),
-          table.getFieldMetaList(),
+          claimTable.getName(),
+          claimTable.getCellString(claimFields.g, id),
+          claimTable.getCellString(claimFields.s, id),
+          claimTable.getCellValue(claimFields.a, id),
+          claimTable.getFieldMetaList(),
+          personal?null:claimTable.getCellString(claimFields.n,id),
         ]), 12000);
         if (
           !meta.some((x) => x.id === fields.a && x.type === 11) ||
           JSON.stringify(mapFields(meta)) !== JSON.stringify(fields) ||
           normalize(g) !== rows.find((r) => r.id === id)?.g ||
+          (!personal&&(consent?.records?.get(id)?.g!==normalize(g)||consent?.records?.get(id)?.n!==Number(n))) ||
           selection.tableId !== tableId ||
+          scopeKey(who,selection.baseId,selection.tableId)!==ledgerBase ||
           who !== selfId ||
           name !== tableName ||
           !active ||
@@ -563,36 +640,42 @@ async function claim(id, kind, token) {
           log("领取前条件变化，已暂停写入。");
           return;
         }
+        if(!personal&&(!formalValid(id)||consent!==formalConsent||!reserveFormalAttempt(store,id))){
+          setMode("notice");log("正式表测试次数不可用，未写入。");return;
+        }
         l[id] = { kind, state: "pending" };
         storeLedger(l, d);
         try {
+          attempted=true;
           await assignOnce(assign, {
             tableId, recordId: id, artistField: fields.a, statusField: fields.s,
             gradeField: fields.g, grade: normalize(g), identity: selfId,
+            ...(personal?{}:{quantityField:claimFields.n,quantity:Number(n)}),
           }, async () => {
             const [owner, status] = await Promise.all([
-              table.getCellValue(fields.a, id), table.getCellString(fields.s, id),
+              claimTable.getCellValue(claimFields.a, id), claimTable.getCellString(claimFields.s, id),
             ]);
             return { owner, status };
           }, () => {
             $("quota-note").textContent = "飞书状态联动较慢，继续核对中。";
           });
           l[id].state = "confirmed";
-          storeLedger(l, d);
+          localStorage.setItem(claimScope+":"+d,JSON.stringify(l));
+          if(claimScope!==ledgerBase)return;
           notify(
             kind === "auto" ? "自动领取成功" : "测试领取成功",
             normalize(g) + " 级",
             "success",
           );
           pending = true;
+          if(!personal&&claimScope===ledgerBase&&formalCap()>=FORMAL_TEST_LIMIT){setMode("notice");log("正式表两单测试次数已用完，已回到监测模式。")}
           if (kind === "auto" && quota(l) >= CAP) {
-            setMode("notice");
-            log("今日自动额度已满，切换为仅监测提醒。");
+            log("今日自动额度已满，停止自动写入。");
           }
         } catch (e) {
           l[id].state = "failed";
           try {
-            storeLedger(l, d);
+            localStorage.setItem(claimScope+":"+d,JSON.stringify(l));
           } catch {
             storageOK = false;
           }
@@ -601,23 +684,25 @@ async function claim(id, kind, token) {
       },
     );
   } catch (e) {
-    setMode("notice");
-    notify("测试写入已停止", "领取结果待核实，请人工复核。", "conflict");
+    if(claimScope===ledgerBase)setMode("notice");
+    if(attempted&&claimScope===ledgerBase)follow.recordIssue({id,g:rows.find(r=>r.id===id)?.g,n:rows.find(r=>r.id===id)?.n,at:Date.now(),day:claimDay,reason:"自动领取结果待核对",auto:true});
+    if(attempted&&claimScope===ledgerBase)notify("测试写入已停止", "领取结果待核实，请人工复核。", "conflict",id);
+    else if(claimScope===ledgerBase)log("领取前检查失败，未提交写入。");
   } finally {
     writeBusy = false;
     render();
   }
 }
-async function manual(r) {
+async function manual(r,offer=false) {
   const token = epoch;
-  const valid = () => active && epoch === token && mode === "manual" &&
+  const valid = () => active && epoch === token && scanned &&
     rows.some(x => x.id === r.id && eligible(x, config.grades));
   if (locating || !valid()) return;
   locating = true;
   render();
   try {
     const ok = await locate({sdk:bitable, table, tableId, fields, row:r, identity:selfId, valid});
-    if(ok && token===epoch && active)follow.offer(r);
+    if(offer && ok && token===epoch && active)follow.offer(r);
     if (!ok && token === epoch) warnClaim("订单或账号已变化，请刷新后核对。");
   } catch {
     if (token === epoch) warnClaim("无法核实或打开订单。请在飞书中核对 "+r.g+" 级、"+r.n+" 张，记录 ID "+r.id+"。");
@@ -640,6 +725,7 @@ function switchTable() {
 }
 async function connect() {
   if (connecting) return;
+  testConsent=false;formalConsent=null;
   connecting = true;
   active = false;
   selfId = "";
@@ -648,7 +734,7 @@ async function connect() {
   accountSummary = null;
   changeScope("");
   if(companyReady){$("lock").click();$("sheet").close()}
-  $("issues").close();$("claimNote").hidden=true;
+  if(issuePageOpen)showTab("monitor");$("claimNote").hidden=true;
   for (const off of unsubs.splice(0)) {
     try { off?.(); } catch {}
   }
@@ -684,7 +770,7 @@ async function connect() {
     testOnly =
       tableName === "测试-需求提报" &&
       !!selfId &&
-      (await isPrivateTable(tableId)) &&
+      (await allowedTestTable(tableId,tableName)) &&
       meta.some((x) => x.id === fields.a && x.type === 11);
     if (selfId)
       try {
@@ -761,9 +847,26 @@ $("desktop").onchange = () => {
   config.desktop = $("desktop").checked;
   save();
 };
-$("modeSelect").onchange = () => {
-    const m=$("modeSelect").value; rollDay();
-    if (m !== "notice" && modeReason({active, scanned, identity:selfId}, m)) return setMode("notice");
+$("modeSelect").onchange = async () => {
+    const m=$("modeSelect").value;rollDay();
+    if(m==="auto"){
+      let l;try{l=ledger()}catch{}
+      if(autoReason(l))return setMode(mode);
+      const token=epoch,scope=ledgerBase;
+      if(testOnly){
+        if(!await ask("仅个人测试表：请确保没有其他账号同时领取。飞书写入不是原子操作，测试中可能出现覆盖。确认开启自动测试（每天最多3单）？"))return setMode(mode);
+      }else{
+        const used=formalUsed(), remaining=Math.min(FORMAL_TEST_LIMIT-(used?.length??FORMAL_TEST_LIMIT),CAP-quota(l));
+        const options=rows.filter(r=>eligible(r,config.grades)&&Number.isSafeInteger(r.n)&&r.n>0&&canAttempt(l,r.id,"auto")&&!used?.includes(r.id)).map(r=>({...r,ordinal:ordinals.get(r.id)}));
+        const ids=await chooseFormalRows(options,remaining,tableName);
+        if(!ids.length)return setMode(mode);
+        formalConsent={scope,day,ids:new Set(ids),records:new Map(options.filter(r=>ids.includes(r.id)).map(r=>[r.id,{g:r.g,n:r.n}]))};
+      }
+      try{l=ledger()}catch{l=null}
+      if(token!==epoch||scope!==ledgerBase||autoReason(l)){formalConsent=null;return setMode("notice")}
+      testConsent=true;
+    }else if(m!=="notice"&&modeReason({active,scanned,identity:selfId},m))return setMode(mode);
+    if(m!=="auto")testConsent=false;
     setMode(m);enableAudio();changed();
 };
 $("test").onclick = async () => {
@@ -786,12 +889,12 @@ $("test").onclick = async () => {
       "。请以实际听到/看到为准。",
   );
 };
-$("clear").onclick=()=>{if(confirm("仅清空当前表近 72 小时日志？")){try{scoped?.removeItem(LOG_KEY)}catch{}logCache=[];drawLogs()}};
+$("clear").onclick=async()=>{const store=scoped;if(await ask("仅清空当前表近 72 小时日志？")&&store===scoped){try{scoped?.removeItem(LOG_KEY)}catch{}logCache=[];drawLogs()}};
 $("toggle").onclick = async () => {
   if(connecting)return;
   if (!table || !selfId) { await connect(); if (!table || !selfId) return; }
   if (active) {
-    active=false;epoch++;revision++;clearTimeout(timer);setMode("notice");state("已停止");
+    active=false;testConsent=false;epoch++;revision++;clearTimeout(timer);setMode("notice");state("已停止");
     $("detail").textContent="已停止，显示上次扫描结果。";
     log("已停止监测。");
   } else {
@@ -806,7 +909,7 @@ window.addEventListener("storage", (e) => {
     render();
     if (mode === "auto")
       try {
-        if (blocked(ledger()) || quota(ledger()) >= CAP) setMode("notice");
+        if (blocked(ledger())) setMode("notice");
       } catch {
         setMode("notice");
       }
@@ -822,6 +925,7 @@ window.addEventListener("pagehide", () => {
     } catch {}
 });
 document.addEventListener("visibilitychange", () => {
+  if(document.hidden&&formalConsent){setMode("notice");log("正式表离开前台，已暂停自动测试。")}
   if (!document.hidden) changed();
 });
 document.addEventListener(
@@ -831,21 +935,8 @@ document.addEventListener(
   },
   { once: true },
 );
-async function isPrivateTable(id) {
-  if (!crypto.subtle || !id) return false;
-  const bytes = await crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode(id),
-  );
-  return (
-    Array.from(new Uint8Array(bytes), (n) =>
-      n.toString(16).padStart(2, "0"),
-    ).join("") ===
-    "f178261f325329b29a10b1c99a81c13ccf1fe175c32b96e15ac214ea0a4d6cb5"
-  );
-}
 $("review").onclick = async () => {
-  if (!testOnly || !storageOK || busy || writeBusy) return;
+  if ((!testOnly&&!formalTable()) || !storageOK || busy || writeBusy) return;
   setMode("notice");
   writeBusy = true;
   render();
@@ -871,7 +962,7 @@ $("review").onclick = async () => {
             ["制作中", "待审核", "已完成"].includes(status)
           ) {
             if (
-              !confirm(
+              !await ask(
                 "复核到本人订单已进入" +
                   status +
                   "。确认这是上次插件领取的订单？确认后按原模式记账。",
@@ -884,7 +975,7 @@ $("review").onclick = async () => {
             (!people.length && status === "待领取")
           ) {
             if (
-              !confirm(
+              !await ask(
                 "请核对测试表。确认上次未领到这单？确认后今天跳过此单，不重试。",
               )
             )
@@ -904,6 +995,25 @@ $("review").onclick = async () => {
     changed();
   }
 };
+const avatarKey="pgw46:avatar";
+function drawAvatar(){
+  const mark=document.querySelector(".brand .mark");
+  mark.textContent="◎";mark.classList.remove("custom-avatar");
+  try{
+    const url=localStorage.getItem(avatarKey);
+    if(/^data:image\/(png|jpeg|webp);base64,/.test(url||"")){
+      const img=document.createElement("img");img.src=url;img.alt="";mark.replaceChildren(img);mark.classList.add("custom-avatar");
+    }
+  }catch{}
+}
+$("avatarFile").onchange=()=>{
+  const f=$("avatarFile").files[0];if(!f)return;
+  if(f.size>1500000||!/^image\/(png|jpeg|webp)$/.test(f.type)){$("avatarNote").textContent="请选择小于 1.5 MB 的 PNG、JPEG 或 WebP。";return}
+  const reader=new FileReader();reader.onload=()=>{try{localStorage.setItem(avatarKey,reader.result);drawAvatar();$("avatarNote").textContent="已保存到本机。"}catch{$("avatarNote").textContent="本地存储不足，未保存。"}};
+  reader.readAsDataURL(f);
+};
+$("avatarReset").onclick=()=>{try{localStorage.removeItem(avatarKey);drawAvatar();$("avatarNote").textContent="已恢复默认头像。"}catch{}};
+drawAvatar();
 render();
 requestAnimationFrame(() => {
   performance.mark("first-frame");

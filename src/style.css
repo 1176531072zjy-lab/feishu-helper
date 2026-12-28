@@ -579,3 +579,95 @@ section.connection p:nth-child(2){font-size:12px;margin:4px 0 12px}
 .issueBar input{width:64px;padding:7px}
 .issueBar button{padding:6px 9px}
 .issueBar span{margin-right:auto}
+
+/* V4.6 accepted narrow-sidebar layout */
+:root{--blue:#3861cc;--line:#e5e9ef;color:#202635;background:#f4f6f9}
+body{background:#f4f6f9}
+main{padding:12px 12px 78px;max-width:620px}
+header{align-items:center}
+.brand .mark{display:grid;width:42px;height:42px}
+.title-row{gap:5px}
+h1{font-size:17px}
+section{padding:13px;border-radius:12px;box-shadow:none}
+.mode-wrap{position:relative;margin:10px 0 12px}
+.mode-trigger{width:100%;display:flex;align-items:center;gap:7px;min-height:40px;padding:8px 11px;background:#e8f4ec;color:#267747;border:0;text-align:left;font-size:13px}
+.mode-trigger.inactive{background:#edf0f4;color:#596575}
+.mode-trigger.warning{background:#fff0d9;color:#87500d}
+.mode-dot{width:7px;height:7px;background:currentColor;border-radius:50%;flex:none}
+.chevron{margin-left:auto;font-size:20px;line-height:1}
+.mode-menu{position:absolute;inset:auto 0 auto;top:calc(100% + 5px);z-index:6;background:white;padding:4px;border:1px solid #e2e7ef;border-radius:8px;box-shadow:0 6px 18px #17212d20}
+.mode-menu button{display:flex;width:100%;justify-content:space-between;text-align:left;border:0;min-height:38px;font-weight:500}
+.mode-menu button[aria-current=true]{color:#315bb9;background:#edf2ff}
+.stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.stats article,.stats article:last-child{position:relative;background:#f2f4f7;border:1px solid transparent;border-radius:10px;padding:10px;display:flex;flex-direction:column;align-items:flex-start;gap:3px;min-height:96px}
+.stats label{color:#566273;font-size:12px}
+.stats strong,#income,#daily{font-size:clamp(21px,6.1vw,27px);line-height:1.35;color:#202635;letter-spacing:-.4px;font-weight:700;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#daily:before{content:none}
+#incomeCard.needs-review{background:#fff0f1;border-color:#efb8bd}
+.income-overlay{position:absolute;inset:0;width:100%;border:0;background:transparent;padding:0;z-index:1}
+.income-badge{position:absolute;top:-7px;right:-5px;padding:0 5px;min-width:22px;height:22px;border:2px solid white;border-radius:15px;background:#d73d48;color:white;display:grid;place-items:center;font-size:12px;line-height:1}
+#captext{font-size:11px;color:#596575}
+#quotaProgress{height:5px;width:100%;margin:4px 0 0}
+.scan-summary{font-size:12px;color:#677487;margin-top:12px!important;font-weight:400!important}
+#detail{font-size:12px;color:#677487;margin:4px 0 0!important}
+.claim-alert{background:#fff0d9;border:1px solid #edc381;color:#805013;width:100%;display:flex;gap:8px;align-items:center;justify-content:space-between;text-align:left;padding:10px;margin-bottom:5px;font-weight:400}
+.claim-alert b,.claim-alert small{display:block}
+.claim-alert strong{white-space:nowrap;font-size:13px}
+.claim-alert small{font-size:12px;font-weight:400}
+#claimNote{margin:8px 0;font-size:12px}
+.item{gap:8px;padding:10px 0}
+.item b{width:36px;height:36px;display:grid;place-items:center;border-radius:8px;flex:none;padding:0}
+.item span{min-width:0}
+.item button,.issue-actions button{min-height:36px;min-width:42px;border:0;padding:5px 7px;background:transparent;color:#566b83;font-weight:500;white-space:nowrap;font-size:13px}
+.item button.primary{color:#315bb9;background:#edf2ff}
+#follow{padding:8px;background:#edf2ff;border-radius:8px;display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:8px}
+#follow button{font-size:12px;min-height:36px}
+.settings-group{padding:14px 0;border-bottom:1px solid #e8ebf0}
+.settings-group summary{list-style:none;display:flex;justify-content:space-between;font-size:15px;font-weight:550;min-height:26px}
+.settings-group summary:after{content:"⌄";color:#596575;font-size:18px}
+.settings-group[open] summary:after{content:"⌃"}
+.settings-group .grades{margin-top:12px}
+.tabs svg{width:23px;height:23px}
+.tabs button{min-height:56px}
+.income-summary{background:#f2f4f7;border-radius:10px;padding:12px;display:grid;gap:3px}
+.income-summary strong{font-size:26px}
+.income-summary small,.income-summary span{color:#566273}
+.back-button{min-height:40px;border:0;padding:4px 8px}
+.issue{padding:12px 0}
+.issue .flag{font-size:11px;margin:0;padding:3px 6px}
+.issue-meta,.issue-actions,.issue-display{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.issue-display{justify-content:space-between}
+.issue-date{display:block;color:#677487;margin:5px 0}
+.issue-actions{margin-left:auto;justify-content:flex-end;gap:0}
+.issue-edit,.income-edit{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:8px;align-items:end;margin:8px 0}
+.issue-edit label,.income-edit label{min-width:0}
+.issue-edit input,.issue-edit select,.income-edit input,.income-edit select{height:40px;width:100%;margin:4px 0 0;min-width:0}
+.issue-edit strong,.income-edit strong{display:flex;align-items:center;height:40px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.issue-edit .entry,.income-edit .entry{margin:0}
+.issue-edit-actions{display:flex;justify-content:space-between;gap:8px}
+.modal-head{display:flex;align-items:center;justify-content:space-between;gap:8px;position:sticky;top:-18px;background:white;z-index:2;padding:4px 0 10px}
+.modal-head h2{margin:0;font-size:17px}
+.close-button{width:40px;height:40px;font-size:24px;padding:0;border:0;background:transparent;color:#596575}
+dialog{max-width:460px;width:calc(100vw - 24px);max-height:calc(100dvh - 24px);padding:16px;overflow:auto;box-shadow:0 10px 28px #17212d30}
+dialog h2{font-size:17px}
+dialog textarea{width:100%;font:inherit;border:1px solid #cdd7e6;border-radius:8px;padding:8px;min-height:70px;color:#202635;background:white}
+.secondary{background:#edf1f7;border:0;color:#36465f}
+.wide{width:100%}
+.claim-options{display:grid;gap:7px;margin:12px 0}
+#failureReasons{display:grid;gap:6px}
+#resolutionError,#groupError{color:#a63a37}
+.group-summary-row{padding:12px 0;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:6px}
+.group-summary-row .group-info{flex:1;min-width:0;overflow-wrap:anywhere}
+.group-summary-row small{display:block;color:#566273;margin-top:4px}
+.group-summary-row button{border:0;padding:6px;min-height:36px;font-size:13px;color:#315bb9}
+.bill-warning{background:#fff0d9;border:1px solid #edc381;color:#805013;padding:10px;border-radius:8px;margin:8px 0}
+.bill-warning strong{color:#805013}
+.bill-preview{background:#f2f4f7;border-radius:8px;padding:10px;margin:8px 0;overflow-wrap:anywhere}
+#billMsg{padding:8px;border-radius:7px}
+@media(max-width:350px){.brand .mark{display:grid;width:34px;height:34px}.title-row h1{font-size:16px}.stats article{padding:8px}.item button{padding:4px 5px}.stats strong,#income,#daily{font-size:21px}}
+.brand .mark.custom-avatar{background:#fff;border:1px solid #e5e9ef;overflow:hidden}
+.brand .mark.custom-avatar img{width:100%;height:100%;object-fit:cover;transform:scale(1.6);transform-origin:52% 47%}
+
+.history-password{width:100%;height:40px;border:1px solid #cdd7e6;border-radius:8px;font:inherit;padding:8px;margin-bottom:8px}
+
+#formalTestRows{display:grid;gap:8px;max-height:40vh;overflow:auto;padding:6px 0}#formalTestRows .check{display:flex;align-items:center;gap:8px;padding:8px;border:1px solid #dfe5ef;border-radius:8px;overflow-wrap:anywhere}#formalTestRows input{flex:none}

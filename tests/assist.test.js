@@ -25,10 +25,10 @@ for(const [scenario, patch] of Object.entries({
   assert.equal(result,scenario==="正常");
   assert.deepEqual(calls,result?[{tableId:"t",recordId:"r"}]:[]);
 });
-test("应用不调用飞书记录写入接口且未注入写入器",()=>{
+test("写入调用仅存在于隔离测试适配器",()=>{
   for(const name of readdirSync("src").filter(n=>n.endsWith(".js"))){
     const source=readFileSync("src/"+name,"utf8");
-    assert.doesNotMatch(source,/\.(?:setCellValue|setRecords?|addRecords?|deleteRecords?|setValue)\s*\(/);
-    if(name==="src.js") assert.match(source,/const assign = null;/);
+    if(name==="test-writer.js")assert.match(source,/allowedTestTable/);
+    else assert.doesNotMatch(source,/\.(?:setCellValue|setRecords?|addRecords?|deleteRecords?|setValue)\s*\(/);
   }
 });

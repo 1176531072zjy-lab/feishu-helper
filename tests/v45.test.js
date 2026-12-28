@@ -55,7 +55,8 @@ test("错误日志只保留阶段和安全原因",()=>assert.equal(failure("getS
 import {setupFollowUp} from "../src/follow.js";
 test("手动提交后确认与冲突只读核对，单次报警，人工反馈清理",async()=>{
   const els={},store=db(),events=[];
-  globalThis.document={getElementById:id=>els[id]??={close(){},showModal(){},value:""}};
+  const reasons=[{value:"画师仍为空",checked:false},{value:"其他原因",checked:false}];
+  globalThis.document={getElementById:id=>els[id]??={close(){},showModal(){},value:""},querySelectorAll:()=>reasons};
   try{
     let who="a";
     const f=setupFollowUp({context:()=>({user:"a",active:true,storage:store,verify:()=>true,fields:{},table:{
@@ -65,7 +66,7 @@ test("手动提交后确认与冲突只读核对，单次报警，人工反馈�
     who="b";f.offer({id:"s",g:"B",n:1});await els.confirmNative.onclick();
     await els.confirmNative.onclick();assert.deepEqual(events,["success","conflict"]);
     assert.equal(JSON.parse(store.getItem("pending")).id,"s");
-    els.noClaim.onclick();assert.equal(store.getItem("pending"),null);
+    els.noClaim.checked=true;reasons[1].checked=true;els.confirmResult.onclick();assert.ok(store.getItem("pending"));els.reason.value="测试失效";els.confirmResult.onclick();assert.equal(store.getItem("pending"),null);
   }finally{delete globalThis.document}
 });
 test("批量补读按记录 ID 关联，颠倒返回顺序仍排除同名画师",async()=>{
