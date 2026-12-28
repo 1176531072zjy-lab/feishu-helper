@@ -31,7 +31,7 @@ export function incomeDisplay(result, identity) {
 }
 
 // A scan owns its snapshot. Late replies can never commit into a newer scan.
-export async function calculateIncome(rows, table, fields, identity, alive, publish, deadline = 30000, storage) {
+export async function calculateIncome(rows, table, fields, identity, alive, publish, deadline = 30000, storage, onFailure) {
   const copy = rows.filter(r => r.s === "已完成" || r.statusUnknown).map(r => ({ ...r }));
   let running = true;
   const valid = () => running && alive();
@@ -47,9 +47,9 @@ export async function calculateIncome(rows, table, fields, identity, alive, publ
     publish(first);
     return;
   }
-  publish({ ...first, loading: true, complete: false });
+  publish({ ...first, loading: true });
   try {
-    await withTimeout(fillCompleted(copy, table, fields, identity, valid), deadline);
+    await withTimeout(fillCompleted(copy, table, fields, identity, valid, onFailure), deadline);
     if (valid()) publish(result());
   } catch {
     if (valid()) publish({ ...result(), complete: false, timedOut: true });
@@ -57,3 +57,4 @@ export async function calculateIncome(rows, table, fields, identity, alive, publ
     running = false;
   }
 }
+

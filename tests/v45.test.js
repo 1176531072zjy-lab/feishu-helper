@@ -68,3 +68,12 @@ test("手动提交后确认与冲突只读核对，单次报警，人工反馈�
     els.noClaim.onclick();assert.equal(store.getItem("pending"),null);
   }finally{delete globalThis.document}
 });
+test("批量补读按记录 ID 关联，颠倒返回顺序仍排除同名画师",async()=>{
+ const rows=Array.from({length:369},(_,i)=>({id:String(i),s:"已完成",g:"A",n:1,a:[],artistUnknown:true}));
+ let calls=0;
+ const t={getFieldById:()=>({getFieldValueListByPage:({pageToken=0})=>{
+  calls++;return {fieldValues:rows.slice(pageToken,pageToken+200).reverse().map(r=>({recordId:r.id,value:[{id:r.id==="200"?"u":"other"}]})),pageToken:200,hasMore:!pageToken};
+ }})};
+ await fillCompleted(rows,t,{a:"a"},"u",()=>true);
+ assert.equal(calls,2);assert.equal(summary(rows,"u").amount,4000);
+});

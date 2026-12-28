@@ -151,7 +151,7 @@ function setupCompanyOnce() {
 }
 function timings(){
   const metrics=[["首屏",performance.getEntriesByName("first-contentful-paint")[0]?.startTime],
-    ...["sdk","connection","scan","income"].map((k,i)=>[["SDK加载","连接","首次扫描","首次核算"][i],performance.getEntriesByName(k)[0]?.duration]),
+    ...["sdk","connection","scan","subtotal","income"].map((k,i)=>[["SDK加载","连接","首次扫描","首个小计","首次核算"][i],performance.getEntriesByName(k)[0]?.duration]),
     ["入口资源",Math.max(0,...performance.getEntriesByType("resource").filter(x=>/\.(css|js)$/.test(x.name)&&x.startTime<(performance.getEntriesByName("sdk")[0]?.startTime??0)).map(x=>x.responseEnd))]];
   $("timings").textContent=metrics.map(([k,v])=>k+" "+(v?Math.round(v)+" ms":"—")).join(" · ");
 }
@@ -341,7 +341,8 @@ function refreshSummary(fresh) {
   const valid = () => rev === revision && active;
   const started = performance.now();
   calculateIncome(done, table, fields, selfId, valid, (result) => {
-    if(result.loading && accountSummary?.stale && !result.count) return;
+    if(result.loading && (accountSummary?.stale || accountSummary?.timedOut) && accountSummary.count>result.count) return;
+    if(result.loading && !performance.getEntriesByName("subtotal").length) performance.measure("subtotal",{start:started});
     accountSummary = fresh.noTotal ? { ...result, complete: false } : result;
     if(accountSummary.adjusted?.length && accountSummary.complete)accountSummary={...accountSummary,local:true};
     if (!result.loading) {
@@ -351,14 +352,14 @@ function refreshSummary(fresh) {
         try {scoped.setItem("income",JSON.stringify({count,amount,qty,at:lastSummaryTime,month:chinaDay().slice(0,7)}))} catch {}
       }
       performance.measure("income", { start: started });
-      if(result.timedOut)log("收入补读 getCellValue / getCellString · 超时");
+      if(result.timedOut)log("收入补读 · 达到总时限，保留小计");
       if (accountSummary.complete && accountSummary.amount !== lastLoggedAmount) {
         log("本人已完成收入统计已更新。");
         lastLoggedAmount = accountSummary.amount;
       }
     }
     render();
-  },30000,scoped);
+  },18000,scoped,(name,e)=>log(failure("补读 "+name,e)));
 }
 function schedule(delay = 15000) {
   clearTimeout(timer);
@@ -418,7 +419,7 @@ async function scan() {
       log("字段有变化，已重新匹配。");
     }
     stage="扫描 getRecordsByPage";
-    const fresh = await withTimeout(readRows(table, fields, config.grades, () => active && token===epoch && performance.now()-started<29000), 30000);
+    const fresh = await withTimeout(readRows(table, fields, config.grades, () => active && token===epoch && performance.now()-started<29000, name=>{stage="扫描 "+name}), 30000);
     if (!active || token !== epoch) return;
     performance.measure("scan", { start: started });
     rows = fresh;
@@ -908,3 +909,4 @@ requestAnimationFrame(() => {
   performance.mark("first-frame");
   connect();
 });
+

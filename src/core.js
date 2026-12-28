@@ -87,16 +87,30 @@ export async function currentUser(bridge) {
   }
 }
 
-export async function readRows(table, fields, grades = GRADES, alive = () => true) {
+export async function readRows(table, fields, grades = GRADES, alive = () => true, stage=()=>{}) {
   const raw = await allRecords(table),
     out = [];
+  stage("getCellString / getCellValue");
   let fieldPromise;
+  const columns=new Map();
+  if(raw.length>=200 && table.getFieldById){
+    for(const key of ["s","g"]){
+      const need=raw.filter(r=>key==="s" ? r.fields[fields.s]===undefined :
+        textVal(r.fields[fields.s])==="待领取" && !GRADES.includes(textVal(r.fields[fields.g])) && !!r.fields[fields.n]);
+      if(need.length>6 && alive()){
+        try{columns.set(fields[key],await columnValues(table,fields[key],true,alive,3000))}
+        catch{columns.set(fields[key],new Map())}
+      }
+    }
+  }
   for (let i = 0; i < raw.length; i += 12) {
     if(!alive()) throw Error("扫描超时或已取消");
     const part = await Promise.all(
       raw.slice(i, i + 12).map(async (r) => {
         const value = async (id) => {
           let v = r.fields[id];
+          if(columns.has(id)&&columns.get(id).has(r.recordId))return normalize(columns.get(id).get(r.recordId));
+          if(columns.has(id)&&v===undefined)throw Error("字段缺失");
           if (Array.isArray(v) && v.length && v.every(x=>typeof x?.text==="string")) return normalize(v.map(x=>x.text).join(""));
           if (v === null || (v===undefined && !Object.keys(r.fields).length)) return "";
           if (
@@ -212,8 +226,9 @@ export function verifyClaim(artist, status, self) {
   return ["制作中", "待审核", "已完成"].includes(normalize(status)) ? "confirmed" : "waiting";
 }
 // 补读已完成记录，单独运行，不占用监测队列。
-export async function fillCompleted(rows, table, f, me, alive) {
+export async function fillCompleted(rows, table, f, me, alive, onFailure=()=>{}) {
   const done = rows.filter((x) => x.s === "已完成" || x.statusUnknown);
+  if(done.length>=30 && table.getFieldById) return batchCompleted(done,table,f,me,alive,onFailure);
   const priority=r=>r.s==="已完成" && r.a?.some(a=>a.id===me) ? 0 : r.statusUnknown ? 2 : 1;
   done.sort((a,b)=>priority(a)-priority(b));
   let i = 0;
@@ -315,3 +330,53 @@ export async function viewOrdinals(table, selection, rows, fields, me) {
     return result;
   } catch {return new Map()}
 }
+// Read only missing columns, in SDK-sized pages. Never join on row position.
+export async function columnValues(table, fieldId, asText, alive, limit=5000) {
+  const values=new Map(), seen=new Set();
+  const field=await withTimeout(table.getFieldById(fieldId),limit);
+  let pageToken;
+  while(alive()){
+    const page=await withTimeout(field.getFieldValueListByPage({
+      pageSize:200,stringValue:asText,...(pageToken==null?{}:{pageToken})
+    }),limit);
+    if(!Array.isArray(page?.fieldValues)||typeof page.hasMore!=="boolean")throw Error("字段分页格式异常");
+    for(const {recordId,value} of page.fieldValues){
+      if(!recordId || values.has(recordId))throw Error("字段分页重复");
+      values.set(recordId,value);
+    }
+    if(!page.hasMore)return values;
+    pageToken=page.pageToken;
+    if(pageToken==null||seen.has(pageToken))throw Error("字段分页标记错误");
+    seen.add(pageToken);
+  }
+  throw Error("字段补读取消");
+}
+
+async function batchCompleted(done,table,f,me,alive,onFailure){
+  const mine=r=>r.s==="已完成" && !r.artistUnknown && r.a?.length===1 && r.a[0].id===me;
+  const read=async(k,targets,set)=>{
+    if(!alive()||!f[k]||!targets.length)return;
+    try{
+      const data=await columnValues(table,f[k],k!=="a",alive,3000);
+      if(!alive())return;
+      for(const row of targets)if(data.has(row.id))set(row,data.get(row.id));
+    }catch(e){if(alive())onFailure("getFieldValueListByPage/"+k,e)}
+  };
+  const basics=async list=>{
+    await read("g",list.filter(r=>!GRADES.includes(r.g)),(r,v)=>{r.g=normalize(v)});
+    await read("n",list.filter(r=>!Number.isSafeInteger(r.n)||r.n<=0),(r,v)=>{r.n=Number(v)});
+  };
+  const known=done.filter(mine);
+  await basics(known);
+  await read("s",done.filter(r=>r.statusUnknown),(r,v)=>{
+    if(normalize(v)){r.s=normalize(v);r.statusUnknown=false}
+  });
+  await read("a",done.filter(r=>r.s==="已完成"&&(r.artistUnknown||!r.a?.length)),(r,v)=>{
+    try{r.a=users(v);r.artistUnknown=false}catch{}
+  });
+  const first=new Set(known);
+  await basics(done.filter(r=>mine(r)&&!first.has(r)));
+  for(const k of ["reporter","store"])
+    await read(k,done.filter(r=>mine(r)&&!r[k]),(r,v)=>{r[k]=normalize(v)});
+}
+

@@ -176,8 +176,8 @@ export function setupBill(getSummary) {
   }
   $("export").onclick=()=>{
     const {s,label,active}=getSummary(),now=chinaDay().slice(0,7),month=now.split("-").map(Number),last=new Date(Date.UTC(month[0],month[1],0)).toISOString().slice(0,10);
-    generation++;initial=active&&s?.count&&!s.stale&&!s.loading?s:null;names=[];$("billFields").replaceChildren();$("verified").checked=false;
-    $("source").textContent=initial?(s.complete?"":"部分核实，请先核对遗漏。")+label+" · 本人已完成 "+s.count+" 单，共 "+s.qty+" 张，含税 ¥"+format(s.amount):"未完整读取或监测已停止。请开启监测，或手动录入财务核对后的明细。";
+    generation++;initial=active&&s?.count&&!s.stale?s:null;names=[];$("billFields").replaceChildren();$("verified").checked=false;
+    $("source").textContent=initial?(s.loading?"补读中，当前为快照。":s.complete?"":"部分核实，请先核对遗漏。")+label+" · 本人已完成 "+s.count+" 单，共 "+s.qty+" 张，含税 ¥"+format(s.amount):"未完整读取或监测已停止。请开启监测，或手动录入财务核对后的明细。";
     const p0=section(0),p1=section(1),p2=section(2);
     head(p0,"服务期间");add(p0,"start","开始日期",now+"-01","date");add(p0,"end","结束日期",last,"date");
     head(p0,"结算明细");para(p0,"按提报人员-店铺-等级汇总。同组无需逐单输入；缺失项请按实际资料补齐。");
@@ -241,3 +241,4 @@ export function setupBill(getSummary) {
     }catch(err){$("billMsg").textContent=err.message}
   };
 }
+
