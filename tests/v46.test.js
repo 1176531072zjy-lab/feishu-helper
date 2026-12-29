@@ -49,3 +49,40 @@ test("正式表受控测试必须在指定表、前台、同一作用域、同�
   assert.equal(formalSelectionAllowed(x),true);
   for(const p of [{name:"其他表"},{scope:"other"},{day:"d2"},{consent:null},{recordId:"r3"},{active:false},{visible:false}])assert.equal(formalSelectionAllowed({...x,...p}),false);
 });
+
+import {readIgnored,toggleIgnored,interested} from "../src/interest.js";
+import {localScope as interestScope} from "../src/scope.js";
+test("不感兴趣按账号、Base、表隔离，刷新保留并可恢复",()=>{
+ const data=new Map(),storage={getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v)};
+ const a=interestScope(storage,"accountA:table1"),b=interestScope(storage,"accountB:table1"),c=interestScope(storage,"accountA:table2");
+ assert.equal(toggleIgnored(a,"r1"),true);
+ assert.equal(interested(interestScope(storage,"accountA:table1"),"r1"),false);
+ assert.equal(interested(b,"r1"),true);assert.equal(interested(c,"r1"),true);
+ assert.equal(toggleIgnored(a,"r1"),false);assert.equal(interested(a,"r1"),true);
+ assert.equal(readIgnored(null),null);assert.equal(interested(null,"r1"),false);
+});
+
+import {describeOrder,appendLog as appendDetailLog,readLogs as readDetailLogs} from "../src/logs.js";
+test("日志保留实际读到的订单描述，不编造行号或缺失信息",()=>{
+ const data=new Map(),storage={getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v)};
+ const detail=describeOrder({g:"C+",n:4,cat:"长方形",size:"80x160",store:"合成店"});
+ assert.equal(detail,"C+级 · 4张 · 长方形 · 80x160 · 店铺：合成店");
+ const now=Date.now();appendDetailLog(storage,"领取异常",now,"r1",detail);
+ assert.equal(readDetailLogs(storage,now)[0].detail,detail);
+ assert.equal(describeOrder(null),"");
+});
+
+test("V4.6.4 偏好三态、排序、反向滑动和未完整订单阻断",async()=>{
+ const {swipePreference,preference,orderPriority,canClaimOrder}=await import("../src/interest.js");
+ const m=new Map(),storage={getItem:k=>m.get(k)??null,setItem:(k,v)=>m.set(k,v)};
+ const rows=[{id:"a"},{id:"b"},{id:"c"}];
+ assert.equal(swipePreference(storage,"b","right"),"liked");
+ assert.equal(swipePreference(storage,"c","left"),"disliked");
+ assert.deepEqual(orderPriority(rows,storage).map(r=>r.id),["b","a"]);
+ assert.deepEqual(orderPriority(rows,storage,true).map(r=>r.id),["b"]);
+ assert.equal(swipePreference(storage,"b","left"),"normal");
+ assert.equal(swipePreference(storage,"c","right"),"normal");
+ assert.equal(preference(storage,"c"),"normal");
+ assert.equal(canClaimOrder({n:0},[],()=>true),false);
+ assert.equal(canClaimOrder({n:2},[],()=>true),true);
+});

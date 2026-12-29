@@ -1,3 +1,6 @@
+import brandUrl from "./brand.svg?url";
+import {openWide, receiveWide, wideToken} from "./wide.js";
+import { readIgnored, readLiked, swipePreference, preference, orderPriority, canClaimOrder, interested } from "./interest.js";
 import { FORMAL_TEST_LIMIT, FORMAL_TEST_NAME, readFormalAttempts, reserveFormalAttempt, formalSelectionAllowed, chooseFormalRows } from "./formal-test.js";
 import { createExperimentalTestAssign } from "./test-writer.js";
 import { allowedTestTable, experimentalTestAssign } from "./test-writer.js";
@@ -39,7 +42,7 @@ import {
   viewOrdinals,
 } from "./core.js";
 import "./style.css";
-import {LOG_KEY,readLogs,appendLog,pruneLogs} from "./logs.js";
+import {LOG_KEY,readLogs,appendLog,pruneLogs,describeOrder} from "./logs.js";
 const $ = (id) => document.getElementById(id);
 let config = { grades: [...GRADES], audio: true, desktop: true, muteFull: true };
 try {
@@ -56,6 +59,7 @@ try {
     found:t.found!==false,success:t.success!==false,conflict:t.conflict!==false,
     desktop: t.desktop !== false,
     muteFull: t.muteFull !== false,
+    preferenceMode:t.preferenceMode==="liked"?"liked":"priority",
   };
 } catch {}
 const save = () => {
@@ -93,14 +97,14 @@ const formalValid=id=>formalSelectionAllowed({name:tableName,scope:ledgerBase,co
 const formalAssign=createExperimentalTestAssign((id,name)=>id===tableId&&name===FORMAL_TEST_NAME&&!!formalConsent);
 const assign=(request)=>{
   const personal=testOnly, consent=formalConsent, scope=ledgerBase, token=epoch;
-  return (personal?experimentalTestAssign:formalAssign)(request,{sdk:bitable,table,scope,scopeKey,valid:()=>testConsent&&active&&writeBusy&&mode==="auto"&&selfId===request.identity&&tableId===request.tableId&&scope===ledgerBase&&token===epoch&&(personal?testOnly:consent===formalConsent&&formalValid(request.recordId))});
+  return (personal?experimentalTestAssign:formalAssign)(request,{sdk:bitable,table,scope,scopeKey,valid:()=>interested(scoped,request.recordId)&& (config.preferenceMode!=="liked"||preference(scoped,request.recordId)==="liked")&&testConsent&&active&&writeBusy&&mode==="auto"&&selfId===request.identity&&tableId===request.tableId&&scope===ledgerBase&&token===epoch&&(personal?testOnly:consent===formalConsent&&formalValid(request.recordId))});
 };
 function autoReason(l){
   if(!testOnly&&!formalTable())return "非指定测试表禁止自动接单";
   if(formalTable()&&(!formalUsed()||formalCap()>=FORMAL_TEST_LIMIT))return "正式表两单测试额度已用完或不可用";
   if(formalTable()&&document.hidden)return "请保持正式表在前台";
   if(!active||!scanned||!selfId)return "等待首次完整扫描";
-  if(!storageOK||!l)return "本地额度不可用";
+  if(!storageOK||!l||!readIgnored(scoped)||!readLiked(scoped))return "本地额度或订单偏好不可用";
   if(rows.noTotal||rows.some(r=>r.s==="待领取"&&r.artistUnknown&&!r.artistSkipped))return "候选记录不完整";
   if(blocked(l)||follow.hasPending())return "领取结果待核对";
   if(quota(l)>=CAP)return "今日额度已满";
@@ -110,7 +114,7 @@ let billReady;
 let incomeJob = null, issuePageOpen = false;
 function initBill() {
   billReady ??= import("./bill.js").then(({ setupBill }) => {
-    setupBill(() => ({ s: accountSummary, label: tableName, active }));
+    return setupBill(() => ({ s: accountSummary, label: tableName, active }));
   }).catch(() => {
     billReady = undefined;
     $("summary").textContent = "结算模块加载失败，请检查网络后重试。";
@@ -118,8 +122,7 @@ function initBill() {
   return billReady;
 }
 $("export").onclick = async () => {
-  await initBill();
-  if (billReady) $("export").click();
+  openWide({s:accountSummary,label:tableName,active},async()=>{const open=await initBill();open?.()});
 };
 const ledgerKey = (d = day) => ledgerBase + ":" + d;
 function ledger(d = day) {
@@ -130,8 +133,10 @@ function storeLedger(value, d = day) {
   localStorage.setItem(ledgerKey(d), JSON.stringify(value));
 }
 let logCache=[], scoped;
+const expandedLogs=new Set();
 function changeScope(key) {
   ledgerBase=key;
+  expandedLogs.clear();
   scoped=null;
   logCache=[];
   $("logNote").textContent=key?"当前表 · 最近 72 小时":"等待身份及表格确认";
@@ -146,9 +151,19 @@ function drawLogs(){
     if(date!==last){const h=document.createElement("div");h.className="log-day";h.textContent=date;target.append(h);last=date}
     const d=document.createElement("div");d.className="log";
     const t=document.createElement("time");t.textContent=new Date(entry.at).toLocaleTimeString("zh-CN",{timeZone:"Asia/Shanghai"});
-    d.append(t,document.createTextNode(entry.message));if(entry.recordId){
-      const btn=document.createElement("button");btn.textContent="◎";btn.title="定位订单";btn.setAttribute("aria-label","定位订单");
-      btn.onclick=()=>openRecord(entry.recordId);d.append(btn)
+    const text=document.createElement("div");text.className="log-text";
+    const msg=document.createElement("div");msg.textContent=entry.message;text.append(msg);
+    const snapshot=entry.detail||"";
+    const current=!snapshot&&entry.recordId?describeOrder(rows.find(r=>r.id===entry.recordId)):"";
+    const detail=snapshot|| (current?"当前订单信息 · "+current:entry.recordId?"历史订单信息未记录 · 尾号 "+entry.recordId.slice(-6):"");
+    const content=document.createElement("div");content.className="log-content";content.append(text);
+    if(detail){const p=document.createElement("div");p.className="log-order";p.textContent=detail;content.append(p)}
+    const key=entry.at+":"+entry.message+":"+ (entry.recordId||"");
+    d.append(t,content);
+    if((entry.message+" "+detail).length>45||detail.includes("\n")){
+      const btn=document.createElement("button");btn.type="button";btn.className="log-expand";
+      const setExpanded=open=>{content.classList.toggle("collapsed",!open);btn.textContent=open?"收起":"展开";btn.setAttribute("aria-expanded",String(open));if(open)expandedLogs.add(key);else expandedLogs.delete(key)};
+      btn.onclick=()=>setExpanded(!expandedLogs.has(key));setExpanded(expandedLogs.has(key));d.append(btn)
     }
     target.append(d);
   }
@@ -160,10 +175,11 @@ function reloadLogs(){
   catch {logCache=pruneLogs(logCache);$("logNote").textContent="本地存储不可用，日志仅本次有效"}
   drawLogs();
 }
-function log(message, recordId) {
+function log(message, recordId, detail="") {
+  detail=detail||(recordId?describeOrder(rows.find(r=>r.id===recordId)):"");
   if(!scoped)return;
-  try {logCache=appendLog(scoped,message,Date.now(),recordId)}
-  catch {logCache=pruneLogs([{at:Date.now(),message},...logCache]);$("logNote").textContent="本地存储不可用，日志仅本次有效"}
+  try {logCache=appendLog(scoped,message,Date.now(),recordId,detail)}
+  catch {logCache=pruneLogs([{at:Date.now(),message,recordId,detail},...logCache]);$("logNote").textContent="本地存储不可用，日志仅本次有效"}
   drawLogs();
 }
 reloadLogs();
@@ -185,12 +201,14 @@ function showTab(tab){
   if(tab==="settings") timings();
   issuePageOpen=tab==="income";
   for(const id of ["monitor","logs","settlement","settings","income"]) $(""+id+"Page").hidden=id!==tab;
-  for(const btn of document.querySelectorAll("[data-tab]")) {if(btn.dataset.tab===tab)btn.setAttribute("aria-current","page");else btn.removeAttribute("aria-current")}
-  if(tab==="logs")reloadLogs();
+  for(const btn of document.querySelectorAll("[data-tab]")) {if(btn.dataset.tab===(tab==="logs"?"settings":tab==="income"?"monitor":tab))btn.setAttribute("aria-current","page");else btn.removeAttribute("aria-current")}
+  if(tab==="logs"){reloadLogs();$("logTitle").focus({preventScroll:true});window.scrollTo(0,0)}
   if(tab==="income")drawIncomeReview();
   if(tab==="settlement") { initBill(); setupCompanyOnce(); }
 }
 document.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>showTab(b.dataset.tab));
+$("openLogs").onclick=()=>showTab("logs");
+$("logsBack").onclick=()=>{showTab("settings");$("openLogs").focus()};
 
 
 function powerUI(){
@@ -226,8 +244,8 @@ function popup(title, body) {
   } catch {}
   return false;
 }
-function notify(title, body, kind = "found", recordId) {
-  log(title + "：" + body,recordId);
+function notify(title, body, kind = "found", recordId, detail="") {
+  log(title + "：" + body,recordId,detail);
   if(mode==="auto" && kind==="found" && config.muteFull){try{if(quota(ledger())>=CAP)return}catch{}}
   popup(title, body);
   if (config[kind] !== false && config.audio && !beep(kind))
@@ -240,7 +258,7 @@ async function openRecord(recordId){
     if(await bitable.ui.showRecordDetailDialog({tableId,recordId})===false)throw Error();
   }catch{log("定位失败，请在当前表核对记录。",recordId)}
 }
-const follow=setupFollowUp({onChange:()=>render(),resolveAuto:(issue,result)=>{
+const follow=setupFollowUp({describe:id=>describeOrder(rows.find(r=>r.id===id)),onChange:()=>render(),resolveAuto:(issue,result)=>{
   const d=issue.day||day,l=ledger(d);
   if(!l[issue.id]||!["pending","failed"].includes(l[issue.id].state))throw Error("额度记录不存在");
   l[issue.id].state=result==="yes"?"confirmed":"skipped";storeLedger(l,d);
@@ -251,9 +269,45 @@ function warnClaim(message){
   $("claimNote").textContent=message;
   log("定位未完成，请核对订单。");
 }
+const heartMarkup='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8Z"/></svg>';
+const brokenHeart='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5.7C6-1 0 6 4 12l8 9 8-9c4-6-2-13-8-6.3l-2 4 4 2-3 4"/></svg>';
+function applyPreference(id,direction){
+ if(writeBusy||locating)return;
+ try{swipePreference(scoped,id,direction);render();if(active)changed()}catch{warnClaim("本地偏好保存失败，请检查浏览器存储。")}
+}
+function heartButton(btn,id,ignored){
+ const pref=preference(scoped,id);
+ btn.type="button";btn.className="interest-heart";btn.dataset.pref=pref;
+ btn.innerHTML=pref==="disliked"?brokenHeart:heartMarkup;
+ btn.title=pref==="disliked"?"不感兴趣 · 右滑恢复":pref==="liked"?"感兴趣 · 左滑恢复":"左滑不感兴趣，右滑感兴趣";
+ btn.setAttribute("aria-label",btn.title);btn.setAttribute("aria-pressed",String(pref!=="normal"));
+ btn.disabled=writeBusy||locating||!readIgnored(scoped)||!readLiked(scoped);
+ btn.onclick=()=>{ // keyboard/click fallback: click neutral likes; click again restores; right-click dislikes
+   applyPreference(id,pref==="liked"?"left":"right");
+ };
+ btn.oncontextmenu=e=>{e.preventDefault();applyPreference(id,"left")};
+ btn.onkeydown=e=>{if(e.key==="ArrowLeft"||e.key==="ArrowRight"){e.preventDefault();applyPreference(id,e.key==="ArrowLeft"?"left":"right")}};
+ return btn;
+}
+function swipeRow(row,id){
+ row.classList.add("swipe-row");let start=null,dx=0;
+ row.onpointerdown=e=>{if(e.button!==0||e.target.closest("button"))return;start={x:e.clientX,y:e.clientY,id:e.pointerId};dx=0;row.setPointerCapture(e.pointerId)};
+ row.onpointermove=e=>{if(!start)return;dx=e.clientX-start.x;if(Math.abs(e.clientY-start.y)>Math.abs(dx)+12){start=null;row.style.transform="";return}row.style.transform="translateX("+Math.max(-90,Math.min(90,dx))+"px)";row.dataset.swipe=dx>0?"right":"left"};
+ row.onpointerup=()=>{if(!start)return;start=null;row.style.transform="";delete row.dataset.swipe;if(Math.abs(dx)>50)applyPreference(id,dx>0?"right":"left")};
+ row.onpointercancel=()=>{start=null;row.style.transform="";delete row.dataset.swipe};
+}
 function render() {
-  let candidates = rows.filter((r) => eligible(r, config.grades) && !follow.isPending(r.id));
+  const ignored=readIgnored(scoped);
+  let all=rows.filter(r=>r.s==="待领取"&&!r.statusUnknown&&!r.artistUnknown&&Array.isArray(r.a)&&!r.a.length&&!follow.isPending(r.id));
+  let candidates=all.filter(r=>!ignored?.has(r.id)), deferred=all.filter(r=>ignored?.has(r.id));
+  const issue=follow.currentIssue(), issueIgnored=!!issue&&!!ignored?.has(issue.id);
+  const alertRow=$("claimAlertRow");alertRow.hidden=!issue;alertRow.classList.toggle("ignored",issueIgnored);
+  (issueIgnored?$("ignoredPending"):$("claimAlertHome")).append(alertRow);
+  if(issue){heartButton($("claimHeart"),issue.id,issueIgnored);swipeRow(alertRow,issue.id);}
+  $("ignoredSection").hidden=!deferred.length&&!issueIgnored;
+  $("ignoredCount").textContent=deferred.length+(issueIgnored?1:0);
   candidates.sort((a,b)=>(ordinals.get(a.id)??Infinity)-(ordinals.get(b.id)??Infinity));
+  candidates=orderPriority(candidates,scoped);
   let l = null;
   try {
     l = ledger();
@@ -302,38 +356,41 @@ function render() {
   }
   renderMode();
   const q = $("queue");
-  q.replaceChildren();
+  q.replaceChildren();$("ignoredQueue").replaceChildren();
   if (!candidates.length) {
     let p = document.createElement("p");
     p.className = "empty";
     p.textContent = scanned ? "暂无已确认符合条件的订单" : "等待表格数据";
     q.append(p);
   }
-  for (const r of candidates) {
+  for (const r of [...candidates,...deferred]) {
+    const dim=ignored?.has(r.id),ready=canClaimOrder(r,config.grades,eligible),pref=preference(scoped,r.id);
     let item = document.createElement("div");
-    item.className = "item";
+    item.className = "item"+(dim?" ignored":"")+(pref==="liked"?" liked":"");swipeRow(item,r.id);
     let b = document.createElement("b");
-    b.textContent = r.g;
+    b.textContent = r.g||"—";
     let label = document.createElement("span");
     label.textContent =
-      Number.isSafeInteger(r.n) && r.n>0 ? r.n+" 张 · ¥"+(prices[r.g]*r.n) : "张数待核对";
+      Number.isSafeInteger(r.n) && r.n>0 ? r.n+" 张"+(prices[r.g]?" · ¥"+(prices[r.g]*r.n):"") : "张数待填写";
     let size = document.createElement("small");
     size.textContent = ordinals.has(r.id) ? "待领取 · 视图组内第 " + ordinals.get(r.id) + " 条" : "待领取 · 行号未核实";
-    if(ordinals.has(r.id)) label.append(size);
-    item.append(b, label);
+    if(!ready)size.textContent=r.g&&!config.grades.includes(r.g)?"等级未选中":!prices[r.g]?"等待定级":"等待完善张数";
+    else if(r.cat||r.size)size.textContent=[r.cat,r.size,size.textContent].filter(Boolean).join(" · ");
+    label.append(size);
+    item.append(heartButton(document.createElement("button"),r.id,dim),b, label);
     const btn=document.createElement("button");
     btn.textContent="定位"; btn.title="定位订单"; btn.setAttribute("aria-label","定位订单 "+r.g+" 级");
-    btn.disabled=!!block||locating;
-    btn.onclick=()=>manual(r,!testOnly&&mode==="manual");
+    btn.disabled=!!block||locating||dim;
+    btn.onclick=()=>ready?manual(r,!testOnly&&mode==="manual"):openRecord(r.id);
     item.append(btn);
     if(testOnly && (mode==="manual"||mode==="auto")){
       const claimButton=document.createElement("button");claimButton.className="primary";
       claimButton.textContent="领取";claimButton.title="打开飞书详情并手动提交，不自动写入";
-      claimButton.disabled=!!block||locating||follow.hasPending();
+      claimButton.disabled=!!block||locating||follow.hasPending()||dim||!ready;
       claimButton.onclick=()=>manual(r,true);
       item.append(claimButton);
     }
-    q.append(item);
+    (dim?$("ignoredQueue"):q).append(item);
   }
 }
 let lastLoggedAmount=null;
@@ -434,9 +491,10 @@ function schedule(delay = 15000) {
   clearTimeout(timer);
   if (active && table) timer = setTimeout(scan, delay);
 }
-let firstEvent = 0;
+let firstEvent = 0,scanFailures=0,retryAt=0;
 function changed() {
   if (!active) return;
+  if(Date.now()<retryAt){schedule(retryAt-Date.now());return}
   if (busy || writeBusy) pending = true;
   else {
     firstEvent ||= Date.now();
@@ -446,6 +504,7 @@ function changed() {
 async function scan() {
   firstEvent = 0;
   if (!active || !table || busy || writeBusy) return;
+  if(Date.now()<retryAt){schedule(retryAt-Date.now());return}
   if(incomeJob){schedule(750);return;}
   rollDay();
   let token = epoch, stage="扫描 getSelection / getFieldMetaList";
@@ -490,10 +549,10 @@ async function scan() {
       log("字段有变化，已重新匹配。");
     }
     stage="扫描 getRecordsByPage";
-    const fresh = await withTimeout(readRows(table, fields, config.grades, () => active && token===epoch && performance.now()-started<29000, name=>{stage="扫描 "+name}), 30000);
+    const fresh = await withTimeout(readRows(table, fields, config.grades, () => active && token===epoch && performance.now()-started<44000, name=>{stage="扫描 "+name}), 45000);
     if (!active || token !== epoch) return;
     performance.measure("scan", { start: started });
-    rows = fresh;
+    rows = fresh;scanFailures=0;retryAt=0;
     ordinals = new Map();
     // Row lookup is read-only and does not delay scanning or claim decisions.
     viewOrdinals(table,selection,fresh,fields,selfId).then(v=>{if(active&&token===epoch&&rows===fresh){ordinals=v;render()}});
@@ -510,7 +569,7 @@ async function scan() {
     }
     if (previous === null) log("基线完成，存量订单不弹提醒。");
     else {
-      let matched = changes(previous, rows, config.grades).filter(r=>!follow.isPending(r.id));
+      let matched = changes(previous, rows.filter(r=>canClaimOrder(r,config.grades,eligible)), config.grades).filter(r=>!follow.isPending(r.id)&&interested(scoped,r.id));
       if (matched.length) {
         let counts = {};
         for (let r of matched) counts[r.g] = (counts[r.g] || 0) + 1;
@@ -521,10 +580,11 @@ async function scan() {
             Object.entries(counts)
               .map(([g, n]) => g + " × " + n)
               .join("、"),
+          "found",undefined,matched.map(describeOrder).filter(Boolean).join("\n").slice(0,4000),
         );
       }
     }
-    const snap = candidateSnapshot(rows, config.grades);
+    const snap = candidateSnapshot(rows.filter(r=>canClaimOrder(r,config.grades,eligible)), config.grades);
     for (const r of rows)
       if (
         (r.statusUnknown || (r.artistUnknown && !r.artistSkipped)) &&
@@ -549,8 +609,8 @@ async function scan() {
       else if(formalConsent&&(formalCap()>=FORMAL_TEST_LIMIT||document.hidden||formalConsent.day!==day)){setMode("notice");log("正式表受控测试已停止。")}
       else if(quota(l)>=CAP){if(formalConsent)setMode("notice")}
       else if (!unknown) {
-        const next = rows.find(
-          (r) => eligible(r, config.grades) && canAttempt(l, r.id, "auto") && (testOnly||(formalValid(r.id)&&!formalUsed()?.includes(r.id))),
+        const next = orderPriority(rows,scoped,config.preferenceMode==="liked").find(
+          (r) => canClaimOrder(r,config.grades,eligible) && canAttempt(l, r.id, "auto") && (testOnly||(formalValid(r.id)&&!formalUsed()?.includes(r.id))),
         );
         if (next) await claim(next.id, "auto", token);
         else if(formalConsent){setMode("notice");log("选定测试订单已处理或不再符合领取条件，停止自动测试。");}
@@ -568,19 +628,20 @@ async function scan() {
       if (mode === "auto") setMode("notice");
       state("读取异常", "err");
       $("detail").textContent = "检查未完成，保留上次已核实金额，稍后重试。";
-      log(failure(stage,e)+"，将自动重试。");
+      scanFailures++;retryAt=Date.now()+Math.min(120000,15000*2**Math.min(scanFailures-1,3));
+      log(failure(stage,e)+"，"+Math.ceil((retryAt-Date.now())/1000)+" 秒后重试。");
     }
   } finally {
     busy = false;
     render();
-    if (active) schedule(pending ? 250 : 15000);
+    if (active) schedule(retryAt>Date.now()?retryAt-Date.now():pending ? 250 : 15000);
     pending = false;
   }
 }
 
 async function claim(id, kind, token) {
   if (
-    !testConsent ||
+    !testConsent || !interested(scoped,id) || !canClaimOrder(rows.find(r=>r.id===id),config.grades,eligible) || (config.preferenceMode==="liked"&&preference(scoped,id)!=="liked") ||
     (!testOnly&&!formalValid(id)) ||
     !selfId ||
     !active ||
@@ -604,7 +665,7 @@ async function claim(id, kind, token) {
         rollDay();
         const d = day,
           l = ledger(d);
-        if (!canAttempt(l, id, kind)||(!personal&&(consent!==formalConsent||!formalValid(id)||formalCap()>=FORMAL_TEST_LIMIT))) {
+        if (!interested(scoped,id)||!canAttempt(l, id, kind)||(!personal&&(consent!==formalConsent||!formalValid(id)||formalCap()>=FORMAL_TEST_LIMIT))) {
           if (kind === "auto") setMode("notice");
           return;
         }
@@ -616,12 +677,13 @@ async function claim(id, kind, token) {
           claimTable.getCellString(claimFields.s, id),
           claimTable.getCellValue(claimFields.a, id),
           claimTable.getFieldMetaList(),
-          personal?null:claimTable.getCellString(claimFields.n,id),
+          claimTable.getCellString(claimFields.n,id),
         ]), 12000);
         if (
           !meta.some((x) => x.id === fields.a && x.type === 11) ||
           JSON.stringify(mapFields(meta)) !== JSON.stringify(fields) ||
           normalize(g) !== rows.find((r) => r.id === id)?.g ||
+          (!Number.isSafeInteger(Number(n))||Number(n)<=0||Number(n)!==rows.find(r=>r.id===id)?.n) ||
           (!personal&&(consent?.records?.get(id)?.g!==normalize(g)||consent?.records?.get(id)?.n!==Number(n))) ||
           selection.tableId !== tableId ||
           scopeKey(who,selection.baseId,selection.tableId)!==ledgerBase ||
@@ -640,6 +702,7 @@ async function claim(id, kind, token) {
           log("领取前条件变化，已暂停写入。");
           return;
         }
+        if(!interested(scoped,id)){setMode("notice");return;}
         if(!personal&&(!formalValid(id)||consent!==formalConsent||!reserveFormalAttempt(store,id))){
           setMode("notice");log("正式表测试次数不可用，未写入。");return;
         }
@@ -650,7 +713,7 @@ async function claim(id, kind, token) {
           await assignOnce(assign, {
             tableId, recordId: id, artistField: fields.a, statusField: fields.s,
             gradeField: fields.g, grade: normalize(g), identity: selfId,
-            ...(personal?{}:{quantityField:claimFields.n,quantity:Number(n)}),
+            quantityField:claimFields.n,quantity:Number(n),
           }, async () => {
             const [owner, status] = await Promise.all([
               claimTable.getCellValue(claimFields.a, id), claimTable.getCellString(claimFields.s, id),
@@ -665,7 +728,7 @@ async function claim(id, kind, token) {
           notify(
             kind === "auto" ? "自动领取成功" : "测试领取成功",
             normalize(g) + " 级",
-            "success",
+            "success",id,
           );
           pending = true;
           if(!personal&&claimScope===ledgerBase&&formalCap()>=FORMAL_TEST_LIMIT){setMode("notice");log("正式表两单测试次数已用完，已回到监测模式。")}
@@ -696,7 +759,7 @@ async function claim(id, kind, token) {
 async function manual(r,offer=false) {
   const token = epoch;
   const valid = () => active && epoch === token && scanned &&
-    rows.some(x => x.id === r.id && eligible(x, config.grades));
+    interested(scoped,r.id) && rows.some(x => x.id === r.id && canClaimOrder(x,config.grades,eligible));
   if (locating || !valid()) return;
   locating = true;
   render();
@@ -847,6 +910,7 @@ $("desktop").onchange = () => {
   config.desktop = $("desktop").checked;
   save();
 };
+$("preferenceMode").value=config.preferenceMode||"priority";$("preferenceMode").onchange=()=>{config.preferenceMode=$("preferenceMode").value;save();if(mode==="auto")setMode("notice");render()};
 $("modeSelect").onchange = async () => {
     const m=$("modeSelect").value;rollDay();
     if(m==="auto"){
@@ -857,7 +921,7 @@ $("modeSelect").onchange = async () => {
         if(!await ask("仅个人测试表：请确保没有其他账号同时领取。飞书写入不是原子操作，测试中可能出现覆盖。确认开启自动测试（每天最多3单）？"))return setMode(mode);
       }else{
         const used=formalUsed(), remaining=Math.min(FORMAL_TEST_LIMIT-(used?.length??FORMAL_TEST_LIMIT),CAP-quota(l));
-        const options=rows.filter(r=>eligible(r,config.grades)&&Number.isSafeInteger(r.n)&&r.n>0&&canAttempt(l,r.id,"auto")&&!used?.includes(r.id)).map(r=>({...r,ordinal:ordinals.get(r.id)}));
+        const options=orderPriority(rows,scoped,config.preferenceMode==="liked").filter(r=>eligible(r,config.grades)&&Number.isSafeInteger(r.n)&&r.n>0&&canAttempt(l,r.id,"auto")&&!used?.includes(r.id)).map(r=>({...r,ordinal:ordinals.get(r.id)}));
         const ids=await chooseFormalRows(options,remaining,tableName);
         if(!ids.length)return setMode(mode);
         formalConsent={scope,day,ids:new Set(ids),records:new Map(options.filter(r=>ids.includes(r.id)).map(r=>[r.id,{g:r.g,n:r.n}]))};
@@ -898,7 +962,7 @@ $("toggle").onclick = async () => {
     $("detail").textContent="已停止，显示上次扫描结果。";
     log("已停止监测。");
   } else {
-    active=true;epoch++;previous=null;lastFingerprint="";accountSummary=cachedIncome(scoped,chinaDay().slice(0,7));scanned=false;rows=[];ordinals=new Map();
+    active=true;scanFailures=0;retryAt=0;epoch++;previous=null;lastFingerprint="";accountSummary=cachedIncome(scoped,chinaDay().slice(0,7));scanned=false;rows=[];ordinals=new Map();
     setMode("notice");state("连接中");enableAudio();log("已手动启动监测。");changed();
   }
   render();
@@ -995,28 +1059,55 @@ $("review").onclick = async () => {
     changed();
   }
 };
-const avatarKey="pgw46:avatar";
+const avatarKey="pgw464:avatar";
+let avatarToastTimer,avatarBusy=false;
+function avatarFeedback(message,error=false){
+  clearTimeout(avatarToastTimer);
+  const el=$("avatarToast");el.textContent=message;el.classList.toggle("toast-error",error);el.hidden=false;
+  avatarToastTimer=setTimeout(()=>{el.hidden=true},2000);
+}
 function drawAvatar(){
   const mark=document.querySelector(".brand .mark");
-  mark.textContent="◎";mark.classList.remove("custom-avatar");
-  try{
-    const url=localStorage.getItem(avatarKey);
-    if(/^data:image\/(png|jpeg|webp);base64,/.test(url||"")){
-      const img=document.createElement("img");img.src=url;img.alt="";mark.replaceChildren(img);mark.classList.add("custom-avatar");
-    }
-  }catch{}
+  mark.textContent="🐶";mark.classList.remove("custom-avatar");
+  let url=brandUrl;try{url=localStorage.getItem(avatarKey)||brandUrl}catch{}
+  const saved=/^data:image\/(png|jpeg|webp);base64,/.test(url||"");
+  if(url===brandUrl||saved){
+    const img=document.createElement("img");img.src=url;img.alt="";mark.replaceChildren(img);mark.classList.add("custom-avatar");
+    img.onerror=()=>{if(url!==brandUrl){img.onerror=null;img.src=brandUrl}};
+  }
+  $("avatarChoose").classList.toggle("saved",saved);
+  $("avatarUploadText").textContent=saved?"✓ 头像已保存":"选择本地图片";
+  $("avatarUploadAction").textContent=saved?"更换":"";
+  $("avatarChoose").setAttribute("aria-label",saved?"头像已保存，更换头像":"选择本地头像");
+  $("avatarChoose").disabled=avatarBusy;
+  $("avatarReset").hidden=!saved;
+  $("avatarReset").disabled=avatarBusy;
 }
+$("avatarChoose").onclick=()=>$("avatarFile").click();
 $("avatarFile").onchange=()=>{
-  const f=$("avatarFile").files[0];if(!f)return;
-  if(f.size>1500000||!/^image\/(png|jpeg|webp)$/.test(f.type)){$("avatarNote").textContent="请选择小于 1.5 MB 的 PNG、JPEG 或 WebP。";return}
-  const reader=new FileReader();reader.onload=()=>{try{localStorage.setItem(avatarKey,reader.result);drawAvatar();$("avatarNote").textContent="已保存到本机。"}catch{$("avatarNote").textContent="本地存储不足，未保存。"}};
-  reader.readAsDataURL(f);
+  const input=$("avatarFile"),f=input.files[0];input.value="";if(!f||avatarBusy)return;
+  if(f.size>1500000||!/^image\/(png|jpeg|webp)$/.test(f.type)){
+    avatarFeedback("请选择小于 1.5 MB 的 PNG、JPEG 或 WebP",true);return;
+  }
+  avatarBusy=true;$("avatarChoose").disabled=true;$("avatarReset").disabled=true;
+  const done=()=>{avatarBusy=false;drawAvatar()};
+  const fail=()=>{done();avatarFeedback("图片读取失败，请重新选择",true)};
+  const reader=new FileReader();reader.onerror=fail;
+  reader.onload=()=>{
+    const image=new Image();image.onerror=fail;image.onload=()=>{
+      try{localStorage.setItem(avatarKey,reader.result);done();avatarFeedback("头像已保存")}
+      catch{done();avatarFeedback("本地存储不足，未保存",true)}
+    };
+    image.src=reader.result;
+  };reader.readAsDataURL(f);
 };
-$("avatarReset").onclick=()=>{try{localStorage.removeItem(avatarKey);drawAvatar();$("avatarNote").textContent="已恢复默认头像。"}catch{}};
+$("avatarReset").onclick=()=>{if(avatarBusy)return;try{localStorage.removeItem(avatarKey);drawAvatar();avatarFeedback("已恢复默认头像")}catch{avatarFeedback("恢复失败，请重试",true)}};
 drawAvatar();
+window.addEventListener("storage",e=>{if(e.key?.endsWith(":not-interested-v1")||e.key?.endsWith(":liked-v1"))render();if(e.key===avatarKey)drawAvatar()});
 render();
 requestAnimationFrame(() => {
   performance.mark("first-frame");
+  if(wideToken()){document.body.classList.add("settlement-window");setupCompanyOnce();receiveWide(async snapshot=>{const {setupBill}=await import("./bill.js");setupBill(()=>snapshot)();$("sheet").addEventListener("close",()=>window.close(),{once:true})});return;}
   connect();
 });
 

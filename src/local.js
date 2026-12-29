@@ -41,13 +41,20 @@ export const personalFields={name:"本人姓名",identity:"身份证号码",pers
 const getFields=(f)=>Object.fromEntries(Object.keys(f).map(k=>[k,$(k).value.trim()]));
 export const company=()=>getFields(fields);
 export const personal=()=>getFields(personalFields);
-const vaultKey="pgw-42-encrypted";
-let profiles={companies:[],people:[]},unlocked=false;
+const vaultKey="pgw-42-encrypted",maskKey="pgw-42-masked-v464";
+const maskMeta=(k,v)=>{if(!v)return "未填写";const chars=Array.from(v);if(k==="buyer")return chars.slice(0,2).join("")+"********"+(v.endsWith("公司")?"公司":"");if(k==="account"||k==="personalBank"||k==="phone"||k==="mobile"||k==="identity"||k==="taxId")return "********"+(chars.length>8?chars.slice(-4).join(""):"");if(k==="name")return chars[0]+"**";return chars.slice(0,2).join("")+"******";};
+const maskedValues=v=>Object.fromEntries(Object.entries(v).map(([k,x])=>[k,maskMeta(k,x)]));
+const maskRef=raw=>{try{return JSON.parse(raw)[2].slice(-32)}catch{return ""}};
+let profiles={companies:[],people:[]},unlocked=false,stored=false,busy=false;
+let sessionKey=null,sessionSalt=null,sessionRaw=null;
+let refreshVault=()=>{},markDirty=()=>{};
 export let unlockFromBill=async()=>false;
 export const getProfiles=()=>unlocked?structuredClone(profiles):{companies:[],people:[]};
 export function stageProfiles(v){
+  if(busy||stored&&!unlocked)return false;
   for(const k of [...Object.keys(fields),...Object.keys(personalFields)])if(v[k])$(k).value=v[k];
-  $("vault").textContent="已带入固定资料，需自行确认后加密保存。";
+  markDirty();$("vault").textContent="";
+  return true;
 }
 async function keyFor(pass,salt){
   const key=await crypto.subtle.importKey("raw",new TextEncoder().encode(pass),"PBKDF2",false,["deriveKey"]);
@@ -56,63 +63,100 @@ async function keyFor(pass,salt){
 export function setupCompany(){
   const status=t=>$("vault").textContent=t;
   const fill=(f,v)=>{for(const k in f)$(k).value=v?.[k]||""};
-  const collection=[["companies","companyProfiles",fields,"buyer"],["people","personProfiles",personalFields,"name"]];
-  function renderProfiles(selected={}){
-    for(const [key,id,f,name] of collection){
-      const sel=$(id);sel.replaceChildren(new Option("新建 / 未选择",""));
-      profiles[key].forEach((v,i)=>sel.add(new Option(v[name]||"未命名资料",String(i))));
-      sel.value=selected[key]??"";
-    }
-  }
-  for(const [key,id,f,name] of collection){
+  const collection=[["companies","companyFields",fields,"buyer"],["people","personFields",personalFields,"name"]];
+  let toastTimer,available=true,dirty=false;
+  markDirty=()=>{dirty=true;refreshVault()};
+  const toast=t=>{clearTimeout(toastTimer);$("vaultToast").textContent=t;$("vaultToast").hidden=false;toastTimer=setTimeout(()=>{$("vaultToast").hidden=true},2000)};
+  const isLocked=()=>stored&&!unlocked;
+  for(const [,parent,f] of collection){
     for(const k in f){
-      const el=entry(key==="companies"?"companyFields":"personFields",k,f[k]);
-      const btn=document.createElement("button");btn.textContent="复制";btn.type="button";btn.className="link";btn.setAttribute("aria-label","复制"+f[k]);el.parentNode.append(btn);
-      btn.onclick=async(e)=>{e.preventDefault();if(!el.value.trim())return status("请先填写"+f[k]);try{await navigator.clipboard.writeText(el.value.trim());status(f[k]+"已复制")}catch{el.select();status("已选中该项，请手动复制")}};
+      const el=entry(parent,k,f[k]);
+      const btn=document.createElement("button");btn.type="button";btn.className="copy-icon";btn.title="复制"+f[k];btn.setAttribute("aria-label",btn.title);
+      btn.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg>';
+      const ok=document.createElement("span");ok.className="field-complete";ok.textContent="✓";ok.setAttribute("aria-label","已填写");
+      const masked=document.createElement("span");masked.id="masked_"+k;masked.className="masked-field";masked.hidden=true;
+      el.parentNode.append(ok,btn);el.closest("label").append(masked);
+      el.oninput=()=>{dirty=true;refreshVault()};
+      btn.onclick=async(e)=>{e.preventDefault();if(isLocked()||!el.value.trim())return;try{await navigator.clipboard.writeText(el.value.trim());toast("已复制")}catch{el.select();toast("已选中，请手动复制")}};
+
     }
-    $(id).onchange=()=>fill(f,profiles[key][$(id).value]);
   }
-  try{if(localStorage.getItem(vaultKey))status("已有加密资料，输入密码后解锁。")}catch{status("存储不可用，本次可手填。")}
-  $("save").onclick=async()=>{
-    try{
-      const pass=$("password").value;if(pass.length<8)return status("密码至少8位。");
-      if(localStorage.getItem(vaultKey)&&!unlocked)return status("请先解锁原资料。");
-      const next=structuredClone(profiles),selected={};
-      for(const [key,id,f,name] of collection){
-        const v=getFields(f);if(!Object.values(v).some(Boolean))continue;
-        if(!v[name])return status("请填写用于识别历史资料的名称。");
-        const idx=$(id).value===""?next[key].findIndex(x=>x[name]===v[name]):Number($(id).value);
-        if(idx>=0){next[key][idx]=v;selected[key]=String(idx)}else{next[key].push(v);selected[key]=String(next[key].length-1)}
-      }
-      const salt=crypto.getRandomValues(new Uint8Array(16)),iv=crypto.getRandomValues(new Uint8Array(12));
-      const cipher=await crypto.subtle.encrypt({name:"AES-GCM",iv},await keyFor(pass,salt),new TextEncoder().encode(JSON.stringify(next)));
-      localStorage.setItem(vaultKey,JSON.stringify([b64(salt),b64(iv),b64(new Uint8Array(cipher))]));
-      profiles=next;unlocked=true;renderProfiles(selected);$("password").value="";status("已加密保存，需使用密码解锁。");
-    }catch{status("保存失败，本次仍可使用。")}
+  refreshVault=()=>{
+    const locked=isLocked();
+    let masked={};try{const m=JSON.parse(localStorage.getItem(maskKey)||"null");if(m?.ref===maskRef(localStorage.getItem(vaultKey)))masked=m.values||{}}catch{}
+    for(const [,parent,f] of collection){for(const k in f){const el=$(k),row=el.parentNode,display=$("masked_"+k);el.disabled=locked||busy;row.hidden=locked;display.hidden=!locked;display.textContent=locked?(masked[k]||"********"):"";row.querySelector(".field-complete").hidden=!el.value.trim();row.querySelector("button").disabled=busy||!el.value.trim()}}
+    $("vaultBadge").textContent=locked?"已锁定":dirty?"待锁定保存":unlocked?"已解锁":"";
+    $("vaultBadge").hidden=!$("vaultBadge").textContent;
+    $("vaultBadge").classList.toggle("dirty",dirty&&!locked);
+    $("vaultToggle").textContent=busy?"处理中…":locked?"解锁":"锁定";
+    $("vaultToggle").disabled=busy||!available;
+    $("forget").disabled=busy||!available||!stored;
+    $("passwordEntry").hidden=!!sessionKey&&!locked;
+    $("password").disabled=busy||!available;
+    $("password").autocomplete=locked?"current-password":"new-password";
+    $("vaultIntro").textContent=locked?"输入密码后解锁。":"";$("vaultIntro").hidden=!locked;
   };
+  function clearPlain(){
+    profiles={companies:[],people:[]};unlocked=false;sessionKey=null;sessionSalt=null;sessionRaw=null;dirty=false;
+    for(const [, ,f] of collection)fill(f,{});$("password").value="";
+  }
+  try{stored=localStorage.getItem(vaultKey)!==null;if(stored)status("已有加密资料，输入密码后解锁。")}catch{available=false;status("存储不可用，本次可手填。")};
+  refreshVault();
+  async function lockAndSave(){
+    if(busy||!available||isLocked())return false;
+    busy=true;refreshVault();
+    try{
+      const latest=localStorage.getItem(vaultKey);
+      if(latest!==sessionRaw){status("资料已在其他窗口变化，请重新加载后解锁。");return false}
+      const next=structuredClone(profiles);
+      let hasValues=false;
+      for(const [key,,f,name] of collection){
+        const v=getFields(f);if(!Object.values(v).some(Boolean))continue;
+        if(!v[name]){status("请填写"+f[name]+"。");return false}
+        hasValues=true;
+        const idx=next[key].findIndex(x=>x[name]===v[name]);
+        if(idx>=0)next[key].splice(idx,1);next[key].unshift(v);
+      }
+      if(!hasValues&&!next.companies.length&&!next.people.length){status("请先填写资料。");return false}
+      if(!sessionKey&&$("password").value.length<8){status("密码至少8位。");return false}
+      const salt=sessionSalt||crypto.getRandomValues(new Uint8Array(16));
+      const key=sessionKey||await keyFor($("password").value,salt);
+      const iv=crypto.getRandomValues(new Uint8Array(12));
+      const cipher=await crypto.subtle.encrypt({name:"AES-GCM",iv},key,new TextEncoder().encode(JSON.stringify(next)));
+      if(localStorage.getItem(vaultKey)!==latest){status("资料已在其他窗口变化，本次未覆盖。");return false}
+      const raw=JSON.stringify([b64(salt),b64(iv),b64(new Uint8Array(cipher))]);localStorage.setItem(vaultKey,raw);
+      try{localStorage.setItem(maskKey,JSON.stringify({ref:maskRef(raw),values:maskedValues({...next.companies[0],...next.people[0]})}))}catch{}
+      stored=true;clearPlain();status("");toast("已加密保存");return true;
+    }catch{status("加密保存失败，资料尚未锁定，请重试。");return false}
+    finally{busy=false;refreshVault()}
+  }
   unlockFromBill=async(pass)=>{
+    if(busy||!available)return false;
+    if(unlocked)return true;
+    busy=true;refreshVault();
     try{
       const raw=localStorage.getItem(vaultKey);if(!raw){status("尚未保存资料。");return false}
       const [salt,iv,data]=JSON.parse(raw).map(bytes);
-      const clear=await crypto.subtle.decrypt({name:"AES-GCM",iv},await keyFor(pass,salt),data);
+      const key=await keyFor(pass,salt);
+      const clear=await crypto.subtle.decrypt({name:"AES-GCM",iv},key,data);
       const v=JSON.parse(new TextDecoder().decode(clear));
-      // Migrate the V4.2 company-only encrypted payload in memory.
-      profiles=Array.isArray(v.companies)&&Array.isArray(v.people)?v:{companies:[v],people:[]};
-      unlocked=true;renderProfiles({companies:profiles.companies.length?"0":"",people:profiles.people.length?"0":""});
-      for(const [key,id,f] of collection)fill(f,profiles[key][$(id).value]);
-      $("password").value="";status("已解锁，可选择历史资料。");return true;
+      const next=Array.isArray(v.companies)&&Array.isArray(v.people)?v:{companies:[v],people:[]};
+      if(localStorage.getItem(vaultKey)!==raw){status("资料已变化，请重新解锁。");return false}
+      profiles=next;sessionKey=key;sessionSalt=salt;sessionRaw=raw;unlocked=true;stored=true;
+      for(const [key,,f] of collection)fill(f,profiles[key][0]);
+      $("password").value="";dirty=false;status("");toast("已解锁");return true;
     }catch{status("解锁失败，请检查密码。");return false}
+    finally{busy=false;refreshVault()}
   };
-  $("unlock").onclick=()=>unlockFromBill($("password").value);
-  for(const [key,id,f] of collection){
-    $(key==="companies"?"removeCompany":"removePerson").onclick=async()=>{
-      if(!unlocked||$(id).value==="")return status("请先解锁并选择资料。");
-      if(!await ask("移除所选资料？随后需要加密保存才生效。"))return;
-      const selected=Object.fromEntries(collection.filter(([k])=>k!==key).map(([k,s])=>[k,$(s).value]));profiles[key].splice(Number($(id).value),1);fill(f,{});renderProfiles(selected);status("已在本次移除，请加密保存使删除生效。");
-    };
-  }
-  $("lock").onclick=()=>{profiles={companies:[],people:[]};unlocked=false;for(const [,id,f] of collection)fill(f,{});renderProfiles();$("password").value="";status("已锁定。")};
-  $("forget").onclick=async()=>{if(await ask("删除本机全部加密资料？不可撤销。"))try{localStorage.removeItem(vaultKey);$("lock").click();status("已删除。")}catch{status("删除失败。")}};
+  $("vaultToggle").onclick=()=>isLocked()?unlockFromBill($("password").value):lockAndSave();
+  $("forget").onclick=async()=>{
+    if(busy||!stored)return;
+    const raw=localStorage.getItem(vaultKey);
+    if(!await ask("删除本机全部加密的公司及个人资料？不可撤销。"))return;
+    if(busy)return;
+    try{if(localStorage.getItem(vaultKey)!==raw){status("资料已变化，请重新确认删除。");return}localStorage.removeItem(vaultKey);localStorage.removeItem(maskKey);stored=false;clearPlain();status("");toast("已删除本地资料");refreshVault()}catch{status("删除失败。")}
+  };
+  window.addEventListener("storage",e=>{if(e.key!==vaultKey||busy)return;clearPlain();stored=e.newValue!==null;status("本地资料已在其他窗口变化，请重新解锁。");refreshVault()});
 }
 export function audioControls(config) {
   let ctx, decoded = {}, loading, downloads, foundEnds = 0;

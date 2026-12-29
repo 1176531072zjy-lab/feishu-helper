@@ -1,7 +1,7 @@
 import {confirmClaim} from "./claim.js";
 import {users,normalize} from "./core.js";
 
-export function setupFollowUp({context,open,log,notify,onChange=()=>{},resolveAuto=()=>{}}){
+export function setupFollowUp({context,open,log,notify,onChange=()=>{},resolveAuto=()=>{},describe=()=>""}){
   const $=id=>document.getElementById(id);
   let target, issue, checking=false, session=0, draft={};
   const note=text=>{$("claimNote").hidden=!text;$("claimNote").textContent=text};
@@ -57,7 +57,7 @@ export function setupFollowUp({context,open,log,notify,onChange=()=>{},resolveAu
   for(const r of reasons())r.onchange=sync;
   $("resolve").onclick=()=>{
     if(!issue)return;
-    $("resolutionText").textContent=[issue.g,issue.n?issue.n+" 张":"",issue.reason].filter(Boolean).join(" · ");
+    $("resolutionText").textContent=[issue.g,issue.n?issue.n+" 张":"",issue.reason,describe(issue.id)].filter(Boolean).join(" · ");
     $("yesClaim").checked=draft.result==="yes";$("noClaim").checked=draft.result==="no";
     for(const r of reasons())r.checked=r.value===draft.reason;
     $("reason").value=draft.text||"";sync();$("resolution").showModal();
@@ -74,5 +74,5 @@ export function setupFollowUp({context,open,log,notify,onChange=()=>{},resolveAu
     log("本人反馈 · "+(result==="yes"?"已领取成功":"未领取成功 · "+(reason==="其他原因"?text.trim():reason)),issue.id);
     draft={};$("resolution").close();showIssue(null);note("");
   };
-  return {reset,offer,recordIssue:value=>{showIssue(value);try{context().storage?.setItem("pending",JSON.stringify(value))}catch{note("异常未保存，请现在核对")}},isPending:id=>issue?.id===id||checking&&target?.id===id,hasPending:()=>!!issue||checking};
+  return {reset,offer,recordIssue:value=>{showIssue(value);try{context().storage?.setItem("pending",JSON.stringify(value))}catch{note("异常未保存，请现在核对")}},currentIssue:()=>issue,isPending:id=>issue?.id===id||checking&&target?.id===id,hasPending:()=>!!issue||checking};
 }

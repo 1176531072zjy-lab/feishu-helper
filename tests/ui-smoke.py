@@ -37,6 +37,25 @@ with sync_playwright() as pw:
  f.click('#toggle')
  f.wait_for_function("document.querySelector('#incomeBadge').textContent==='2' && !document.querySelector('#incomeReview').hidden")
  assert f.inner_text('#available')=='4'
+ assert f.locator('.brand .mark img').evaluate('el=>el.complete&&el.naturalWidth>0')
+ # Exercise real mouse swipe, not only keyboard fallback.
+ row=f.locator('#queue .item').nth(1)
+ bb=row.bounding_box()
+ p.mouse.move(bb['x']+75,bb['y']+12);p.mouse.down();p.mouse.move(bb['x']+145,bb['y']+12,steps=6);p.mouse.up()
+ assert f.locator('#queue .item').first.locator('.interest-heart').get_attribute('data-pref')=='liked'
+ f.locator('#queue .item').first.locator('.interest-heart').press('ArrowLeft')
+ assert f.locator('#queue .item').first.locator('.interest-heart').get_attribute('data-pref')=='normal'
+ assert f.locator('#state').is_hidden()
+ assert f.evaluate("Math.abs(document.querySelector('.chevron').getBoundingClientRect().y+10-(document.querySelector('#modeTrigger').getBoundingClientRect().y+document.querySelector('#modeTrigger').getBoundingClientRect().height/2))<1")
+ f.locator('#queue .item').first.locator('.interest-heart').press('ArrowLeft')
+ assert f.inner_text('#available')=='3'
+ assert f.locator('#ignoredQueue .item').count()==1
+ assert f.locator('#ignoredQueue .item').first.get_by_role('button',name='定位订单',exact=False).is_disabled()
+ p.reload();f=p.frames[1]
+ f.wait_for_function("document.querySelector('#detail')?.textContent.includes('已连接')")
+ f.click('#toggle');f.wait_for_function("document.querySelector('#available').textContent==='3'")
+ f.locator('#ignoredQueue .item').first.locator('.interest-heart').press('ArrowRight')
+ assert f.inner_text('#available')=='4'
  assert f.evaluate('document.documentElement.scrollWidth <= innerWidth')
  f.click('#modeTrigger')
  assert f.evaluate("Math.abs(document.querySelector('#modeMenu').getBoundingClientRect().width-document.querySelector('#modeTrigger').getBoundingClientRect().width)<1")
@@ -57,7 +76,7 @@ with sync_playwright() as pw:
  f.click('#issuesClose')
  assert f.locator("#incomeReview").is_hidden()
  assert f.inner_text('#modeLabel')=='辅助接单中'
- f.locator('#queue .item').first.get_by_role('button',name='定位').click()
+ f.locator('#queue .item').first.get_by_role('button',name='定位订单',exact=False).click()
  f.wait_for_function('located.length===1')
  assert f.evaluate('writes.length')==0
  f.locator('#queue .item').first.get_by_role('button',name='领取').click()
@@ -65,12 +84,58 @@ with sync_playwright() as pw:
  f.evaluate("data.find(r=>r.recordId==='r1').fields.a=[{id:'other'}];data.find(r=>r.recordId==='r1').fields.s='制作中'")
  f.click('#confirmNative')
  f.wait_for_function("!document.querySelector('#resolve').hidden")
+ f.locator('#claimHeart').press('ArrowLeft')
+ assert f.locator('#ignoredPending #resolve').is_visible()
+ assert f.locator('#ignoredCount').inner_text()=='1'
+ f.locator('#claimHeart').press('ArrowRight')
+ assert f.locator('#claimAlertHome #resolve').is_visible()
  f.click('#resolve');f.check('#noClaim')
  f.check('input[value="其他原因"]');f.fill('#reason','合成测试异常')
  f.click('#later');f.click('#resolve')
  assert f.input_value('#reason')=='合成测试异常'
  f.click('#confirmResult');assert f.locator('#resolve').is_hidden()
- f.click('[data-tab=settlement]');f.click('#export')
+ f.click('[data-tab=settings]');f.click('#openLogs')
+ assert f.locator('#log button[aria-label="定位订单"]').count()==0
+ assert f.locator('#log .log-order').count()>0
+ assert 'B级' in f.locator('#log .log-order').first.inner_text()
+ if f.locator('#log .log-expand').count():
+  expand=f.locator('#log .log-expand').first
+  expand.click();assert expand.get_attribute('aria-expanded')=='true';expand.click()
+ f.click('[data-tab=settlement]')
+ f.locator('#company summary').click()
+ assert f.locator('#companyProfiles').count()==0
+ assert f.locator('#vaultToggle').inner_text()=='锁定'
+ f.fill('#buyer','合成测试公司');f.fill('#taxId','FAKE-CODE');f.fill('#name','合成测试人员')
+ f.fill('#password','test-password-123')
+ f.click('#vaultToggle');f.wait_for_function("document.querySelector('#vaultToggle').textContent==='解锁'")
+ assert f.locator('#vaultToast').inner_text()=='已加密保存'
+ assert f.locator('#buyer').is_disabled() and f.input_value('#buyer')==''
+ assert '合成测试公司' not in f.evaluate("localStorage.getItem('pgw-42-encrypted')")
+ f.fill('#password','wrong-password');f.click('#vaultToggle')
+ f.wait_for_function("document.querySelector('#vault').textContent.includes('解锁失败')")
+ assert f.locator('#buyer').is_disabled()
+ f.fill('#password','test-password-123');f.click('#vaultToggle')
+ f.wait_for_function("document.querySelector('#vaultToggle').textContent==='锁定'")
+ assert f.input_value('#buyer')=='合成测试公司'
+ f.fill('#taxId','FAKE-EDITED');f.click('#vaultToggle')
+ f.wait_for_function("document.querySelector('#vaultToggle').textContent==='解锁'")
+ f.fill('#password','test-password-123');f.click('#vaultToggle')
+ f.wait_for_function("document.querySelector('#vaultToggle').textContent==='锁定'")
+ assert f.input_value('#taxId')=='FAKE-EDITED'
+ f.click('#forget');f.click('#confirmOK')
+ f.wait_for_function("localStorage.getItem('pgw-42-encrypted')===null")
+ assert f.input_value('#buyer')==''
+ assert f.locator('#vaultToggle').inner_text()=='锁定'
+
+ f.click('[data-tab=settlement]')
+ with p.expect_popup() as pop:
+  f.click('#export')
+ wide=pop.value
+ wide.wait_for_selector('body.settlement-window #sheet[open]',timeout=12000)
+ assert wide.locator('main').is_hidden()
+ assert wide.locator('#steps').inner_text().replace("\n","").find('核对导出')>=0
+ wide.close()
+ f.evaluate('window.open=()=>null');f.click('#export')
  f.wait_for_function("document.querySelector('#sheet').open")
  f.get_by_role('button',name='＋ 添加明细').click()
  f.fill('#groupReporter','合成甲');f.fill('#groupStore','店铺乙');f.select_option('#groupGrade','B+');f.fill('#groupQty','2')
@@ -87,11 +152,9 @@ with sync_playwright() as pw:
  f.fill('#b_ticket','')
  f.click('#next')
  f.wait_for_function("!document.querySelector('#step2').hidden")
- f.locator('.bill-preview summary').click()
  assert '合成甲-店铺乙-B+' in f.inner_text('#wordPreview')
- f.check('#verified')
  with p.expect_download() as dl:f.click('#download')
- outfile=str(Path(__file__).resolve().parents[1]/'outputs'/'V461-synthetic.docx');dl.value.save_as(outfile)
+ outfile=os.path.abspath('outputs/V464-synthetic.docx');dl.value.save_as(outfile)
  with zipfile.ZipFile(outfile) as z:
   assert z.testzip() is None
   xml=z.read('word/document.xml').decode()
@@ -104,20 +167,27 @@ with sync_playwright() as pw:
  assert f.evaluate('writes.length')==0
  assert f.evaluate('document.documentElement.scrollWidth <= innerWidth')
  f.evaluate('failScan=false;fire()')
- f.wait_for_function("document.querySelector('#state').textContent!=='读取异常'")
+ f.wait_for_function("document.querySelector('#state').textContent!=='读取异常'",timeout=25000)
  f.click('#modeTrigger');f.get_by_role('button',name='自动接单（测试）',exact=True).click();f.click('#confirmOK')
  f.wait_for_function("document.querySelector('#daily').textContent==='3 / 3'",timeout=70000)
  assert f.evaluate('writes.length')==3
- f.click('[data-tab=logs]');assert '自动领取成功' in f.inner_text('#log')
+ f.click('[data-tab=settings]');f.click('#openLogs');assert '自动领取成功' in f.inner_text('#log')
  f.evaluate("localStorage.fakeReal='1'");p.reload();f=p.frames[1]
  f.wait_for_function("document.querySelector('#detail')?.textContent.includes('已连接')")
  f.click('#toggle');f.wait_for_function("document.querySelector('#available').textContent==='4'")
  f.click('#modeTrigger');assert f.get_by_role('button',name='自动接单（正式表两单测试）').is_enabled()
  f.get_by_role('button',name='辅助接单',exact=True).click()
  assert f.locator('#queue .item').first.get_by_role('button',name='领取').count()==0
- f.click('[data-tab=logs]');assert '自动领取成功' not in f.inner_text('#log')
+ f.click('[data-tab=settings]');f.click('#openLogs');assert '自动领取成功' not in f.inner_text('#log')
  assert f.evaluate('writes.length')==0
- f.click('[data-tab=monitor]');f.click('#modeTrigger');f.get_by_role('button',name='自动接单（正式表两单测试）',exact=True).click()
+ f.click('[data-tab=monitor]')
+ f.locator('#queue .item').first.locator('.interest-heart').press('ArrowLeft')
+ f.click('#modeTrigger');f.get_by_role('button',name='自动接单（正式表两单测试）',exact=True).click()
+ assert f.locator('#formalTestRows input').count()==3
+ assert 'r1' not in f.locator('#formalTestRows input').evaluate_all('(xs)=>xs.map(x=>x.value)')
+ f.click('#formalTestCancel')
+ f.locator('#ignoredQueue .item').first.locator('.interest-heart').press('ArrowRight')
+ f.click('#modeTrigger');f.get_by_role('button',name='自动接单（正式表两单测试）',exact=True).click()
  f.locator('#formalTestRows input').nth(1).check();f.locator('#formalTestRows input').nth(3).check()
  selected=f.locator('#formalTestRows input:checked').evaluate_all('(xs)=>xs.map(x=>x.value)')
  f.click('#formalTestOK')
@@ -130,8 +200,22 @@ with sync_playwright() as pw:
  f.click('#toggle');f.wait_for_function("document.querySelector('#available').textContent==='4'")
  f.click('#modeTrigger');assert f.get_by_role('button',name='自动接单（正式表两单测试）').is_disabled()
  f.click('[data-tab=settings]');assert f.locator('.settings-group[open]').count()==0
+ assert f.locator('nav [data-tab]').count()==3
+ assert f.locator('nav [data-tab=logs]').count()==0
+ f.click('#openLogs')
+ assert f.locator('#logsPage').is_visible()
+ assert f.locator('nav [data-tab=settings]').get_attribute('aria-current')=='page'
+ f.click('#logsBack');assert f.locator('#settingsPage').is_visible()
+ f.locator('details').filter(has_text='插件头像').locator('summary').click()
+ f.locator('#avatarFile').set_input_files(dict(name='test.png',mimeType='image/png',buffer=p.screenshot()))
+ f.wait_for_function("document.querySelector('#avatarChoose').classList.contains('saved')")
+ assert f.inner_text('#avatarToast')=='头像已保存'
+ assert f.locator('#avatarChoose').is_enabled()
+ f.click('#avatarReset')
+ assert f.inner_text('#avatarToast')=='已恢复默认头像'
+ assert not f.locator('#avatarChoose').evaluate("el=>el.classList.contains('saved')")
+
  assert f.evaluate('document.documentElement.scrollWidth <= innerWidth')
  assert not errors,errors
- print('PASS: 320px, mode menu, false anomaly exclusion, two income reviews, independent locate/claim, failure reason draft, settlement popup, invoice mismatch, Word export, monitoring retry, auto cap, formal selected two-write cap and reload persistence, scoped logs, settings collapse.')
+ print('PASS: 320px, mode menu, false anomaly exclusion, two income reviews, independent locate/claim, failure reason draft, settlement popup, invoice mismatch, Word export, monitoring retry, auto cap, formal selected two-write cap and reload persistence, scoped logs, settings collapse, opt-out/recovery, pending review preserved, scope and refresh, centered chevron, hidden duplicate status, log text and order detail, expandable long logs, encrypt/lock, wrong password, unlock/edit/relock, confirmed local deletion.')
  b.close()
-

@@ -44,14 +44,21 @@ export function candidateSnapshot(rows, grades) {
     rows.filter((r) => eligible(r, grades)).map((r) => [r.id, r.g]),
   );
 }
+const pageInFlight=new WeakMap(),pageSizes=new WeakMap();
 export async function allRecords(table) {
   let token,
     seen = new Set(),
     out = new Map();
   do {
-    let params = { pageSize: 200 };
+    let params = { pageSize: pageSizes.get(table)||200 };
     if (token !== undefined) params.pageToken = token;
-    let p = await withTimeout(table.getRecordsByPage(params),10000,"getRecordsByPage 超时");
+    if(pageInFlight.has(table))throw Error("上次分页请求仍未返回，等待重试");
+    const request=Promise.resolve().then(()=>table.getRecordsByPage(params));
+    pageInFlight.set(table,request);
+    request.finally(()=>{if(pageInFlight.get(table)===request)pageInFlight.delete(table)}).catch(()=>{});
+    let p;
+    try{p=await withTimeout(request,12000,"getRecordsByPage 超时")}
+    catch(e){pageSizes.set(table,Math.max(50,Math.floor(params.pageSize/2)));throw e}
     if (!p || !Array.isArray(p.records) || typeof p.hasMore !== "boolean")
       throw Error("分页返回异常，已暂停本轮");
     for (const r of p.records) {
@@ -156,7 +163,7 @@ export async function readRows(table, fields, grades = GRADES, alive = () => tru
           const a = r.fields[fields.a];
           if (a != null && a !== "") return { ...base, a: users(a) };
         } catch {}
-        if (s !== "待领取" || !grades.includes(g))
+        if (s !== "待领取")
           return { ...base, a: [], artistUnknown: true, artistSkipped: true };
         // Only candidate records need slow individual artist reads. Never infer vacancy from unknown.
         try {

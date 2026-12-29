@@ -122,11 +122,11 @@ test("status-first avoids individual artist calls for historical and ungraded ro
     getFieldById: async () => ({ getValue: async () => undefined }),
   };
   const rows = await readRows(t, { g: "g", s: "s", a: "a" });
-  assert.equal(gets, 2);
+  assert.equal(gets, 3);
   assert.equal(rows.length, 262);
   assert.equal(
     rows.filter((r) => r.artistUnknown && !r.artistSkipped).length,
-    1,
+    2,
   );
   assert.deepEqual(
     rows.filter((r) => eligible(r)).map((r) => r.id),
