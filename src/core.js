@@ -100,10 +100,11 @@ export async function readRows(table, fields, grades = GRADES, alive = () => tru
   stage("getCellString / getCellValue");
   let fieldPromise;
   const columns=new Map();
-  if(raw.length>=200 && table.getFieldById){
-    for(const key of ["s","g"]){
+  if(raw.length>=200){
+    for(const key of ["s","g","n","size","shape"]){
+      if(!fields[key])continue;
       const need=raw.filter(r=>key==="s" ? r.fields[fields.s]===undefined :
-        textVal(r.fields[fields.s])==="待领取" && !GRADES.includes(textVal(r.fields[fields.g])) && !!r.fields[fields.n]);
+        textVal(r.fields[fields.s])==="待领取" && r.fields[fields[key]]===undefined);
       if(need.length>6 && alive()){
         try{columns.set(fields[key],await columnValues(table,fields[key],true,alive,3000))}
         catch{columns.set(fields[key],new Map())}
@@ -116,7 +117,7 @@ export async function readRows(table, fields, grades = GRADES, alive = () => tru
       raw.slice(i, i + 12).map(async (r) => {
         const value = async (id) => {
           let v = r.fields[id];
-          if(columns.has(id)&&columns.get(id).has(r.recordId))return normalize(columns.get(id).get(r.recordId));
+          if(columns.has(id)&&columns.get(id).has(r.recordId)){const x=columns.get(id).get(r.recordId);if(x===undefined)throw Error("字段未读");return normalize(x)}
           if(columns.has(id)&&v===undefined)throw Error("字段缺失");
           if (Array.isArray(v) && v.length && v.every(x=>typeof x?.text==="string")) return normalize(v.map(x=>x.text).join(""));
           if (v === null || (v===undefined && !Object.keys(r.fields).length)) return "";
@@ -124,7 +125,7 @@ export async function readRows(table, fields, grades = GRADES, alive = () => tru
             v === undefined ||
             (typeof v === "object" && !("text" in v) && !("name" in v))
           )
-            return normalize(await withTimeout(table.getCellString(id, r.recordId),2500));
+            {const x=await withTimeout(table.getCellString(id, r.recordId),2500);if(x===undefined)throw Error("字段未读");return normalize(x)}
           return textVal(v);
         };
         let s;
@@ -133,13 +134,17 @@ export async function readRows(table, fields, grades = GRADES, alive = () => tru
         } catch {
           s = "未能读取";
         }
-        let g = textVal(r.fields[fields.g]);
-        if (s === "待领取" && !GRADES.includes(g) && (r.fields[fields.g] != null || r.fields[fields.n] != null || !fields.n)) {
-          try {
-            g = await value(fields.g);
-          } catch {
-            g = "";
-          }
+        let g = textVal(r.fields[fields.g]),gradeUnknown=false;
+        if(s==="待领取"&&!GRADES.includes(g)){
+          try{g=await value(fields.g)}catch{g="";gradeUnknown=true}
+        }
+        let demandState, demand={};
+        if(s==="待领取"&&fields.n){
+          let failed=false;
+          const keys=["n","size","shape"].filter(k=>fields[k]);
+          for(const k of keys){try{demand[k]=await value(fields[k])}catch{failed=true}}
+          const n=Number(demand.n);
+          demandState=failed?"unknown":Number.isSafeInteger(n)&&n>0&&keys.filter(k=>k!=="n").every(k=>!!demand[k]?.trim())?"complete":keys.every(k=>!demand[k]?.trim())?"blank":"partial";
         }
         const str = (k) => {
           const v = r.fields[fields[k]];
@@ -149,8 +154,8 @@ export async function readRows(table, fields, grades = GRADES, alive = () => tru
           id: r.recordId,
           g,
           s,
-          n: Number(str("n")),
-          size: str("size"),date:str("date"),
+          n: Number(demand.n??str("n")),demandState,gradeUnknown,shape:demand.shape??str("shape"),
+          size: demand.size??str("size"),date:str("date"),
           reporter: str("reporter"),
           store: str("store"),
           cat: str("cat"),
@@ -299,7 +304,7 @@ export function mapFields(meta) {
     g: pick("难易度", true),
     cat: pick("产品品类"),
     n: pick("需求张数"),
-    size: pick("产品尺寸"),date:pick("提报日期"),
+    size: pick("产品尺寸"),shape: pick("版型要求"),date:pick("提报日期"),
     reporter: pick("提报人员"),
     store: pick("店铺"),
   };

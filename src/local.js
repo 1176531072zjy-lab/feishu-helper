@@ -1,4 +1,4 @@
-import { ask } from "./dialog.js";
+import { ask, message, passwordPrompt } from "./dialog.js";
 import foundUrl from "./sounds/universfield-new-notification-018-363746.mp3?url";
 import successUrl from "./sounds/universfield-new-notification-036-485897.mp3?url";
 const $ = (id) => document.getElementById(id);
@@ -49,6 +49,11 @@ let profiles={companies:[],people:[]},unlocked=false,stored=false,busy=false;
 let sessionKey=null,sessionSalt=null,sessionRaw=null;
 let refreshVault=()=>{},markDirty=()=>{};
 export let unlockFromBill=async()=>false;
+export let unlockDialog=async()=>false;
+let billVaultSnapshot;
+export function setBillVaultSnapshot(raw){billVaultSnapshot=typeof raw==="string"?raw:undefined}
+export function encryptedVaultSnapshot(){try{return localStorage.getItem(vaultKey)}catch{return null}}
+const readVaultRaw=()=>billVaultSnapshot??localStorage.getItem(vaultKey);
 export const getProfiles=()=>unlocked?structuredClone(profiles):{companies:[],people:[]};
 export function stageProfiles(v){
   if(busy||stored&&!unlocked)return false;
@@ -64,45 +69,41 @@ export function setupCompany(){
   const status=t=>$("vault").textContent=t;
   const fill=(f,v)=>{for(const k in f)$(k).value=v?.[k]||""};
   const collection=[["companies","companyFields",fields,"buyer"],["people","personFields",personalFields,"name"]];
-  let toastTimer,available=true,dirty=false;
+  let available=true,dirty=false;
   markDirty=()=>{dirty=true;refreshVault()};
-  const toast=t=>{clearTimeout(toastTimer);$("vaultToast").textContent=t;$("vaultToast").hidden=false;toastTimer=setTimeout(()=>{$("vaultToast").hidden=true},2000)};
+  const toast=t=>message(t);
   const isLocked=()=>stored&&!unlocked;
   for(const [,parent,f] of collection){
     for(const k in f){
       const el=entry(parent,k,f[k]);
-      const btn=document.createElement("button");btn.type="button";btn.className="copy-icon";btn.title="复制"+f[k];btn.setAttribute("aria-label",btn.title);
-      btn.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg>';
       const ok=document.createElement("span");ok.className="field-complete";ok.textContent="✓";ok.setAttribute("aria-label","已填写");
       const masked=document.createElement("span");masked.id="masked_"+k;masked.className="masked-field";masked.hidden=true;
-      el.parentNode.append(ok,btn);el.closest("label").append(masked);
+      el.parentNode.append(ok);el.closest("label").append(masked);
       el.oninput=()=>{dirty=true;refreshVault()};
-      btn.onclick=async(e)=>{e.preventDefault();if(isLocked()||!el.value.trim())return;try{await navigator.clipboard.writeText(el.value.trim());toast("已复制")}catch{el.select();toast("已选中，请手动复制")}};
+
 
     }
   }
   refreshVault=()=>{
     const locked=isLocked();
     let masked={};try{const m=JSON.parse(localStorage.getItem(maskKey)||"null");if(m?.ref===maskRef(localStorage.getItem(vaultKey)))masked=m.values||{}}catch{}
-    for(const [,parent,f] of collection){for(const k in f){const el=$(k),row=el.parentNode,display=$("masked_"+k);el.disabled=locked||busy;row.hidden=locked;display.hidden=!locked;display.textContent=locked?(masked[k]||"********"):"";row.querySelector(".field-complete").hidden=!el.value.trim();row.querySelector("button").disabled=busy||!el.value.trim()}}
+    for(const [,parent,f] of collection){for(const k in f){const el=$(k),row=el.parentNode,display=$("masked_"+k);el.disabled=locked||busy;row.hidden=locked;display.hidden=!locked;display.textContent=locked?(masked[k]||"********"):"";row.querySelector(".field-complete").hidden=!el.value.trim()}}
     $("vaultBadge").textContent=locked?"已锁定":dirty?"待锁定保存":unlocked?"已解锁":"";
     $("vaultBadge").hidden=!$("vaultBadge").textContent;
     $("vaultBadge").classList.toggle("dirty",dirty&&!locked);
     $("vaultToggle").textContent=busy?"处理中…":locked?"解锁":"锁定";
     $("vaultToggle").disabled=busy||!available;
     $("forget").disabled=busy||!available||!stored;
-    $("passwordEntry").hidden=!!sessionKey&&!locked;
-    $("password").disabled=busy||!available;
-    $("password").autocomplete=locked?"current-password":"new-password";
-    $("vaultIntro").textContent=locked?"输入密码后解锁。":"";$("vaultIntro").hidden=!locked;
+
+    $("vaultIntro").textContent=locked?"点击解锁查看资料。":"";$("vaultIntro").hidden=!locked;
   };
   function clearPlain(){
     profiles={companies:[],people:[]};unlocked=false;sessionKey=null;sessionSalt=null;sessionRaw=null;dirty=false;
-    for(const [, ,f] of collection)fill(f,{});$("password").value="";
+    for(const [, ,f] of collection)fill(f,{});
   }
-  try{stored=localStorage.getItem(vaultKey)!==null;if(stored)status("已有加密资料，输入密码后解锁。")}catch{available=false;status("存储不可用，本次可手填。")};
+  try{stored=localStorage.getItem(vaultKey)!==null;if(stored)status("")}catch{available=false;status("存储不可用，本次可手填。")};
   refreshVault();
-  async function lockAndSave(){
+  async function lockAndSave(pass){
     if(busy||!available||isLocked())return false;
     busy=true;refreshVault();
     try{
@@ -118,37 +119,49 @@ export function setupCompany(){
         if(idx>=0)next[key].splice(idx,1);next[key].unshift(v);
       }
       if(!hasValues&&!next.companies.length&&!next.people.length){status("请先填写资料。");return false}
-      if(!sessionKey&&$("password").value.length<8){status("密码至少8位。");return false}
+      if(!sessionKey&&pass.length<8){status("密码至少8位。");return false}
       const salt=sessionSalt||crypto.getRandomValues(new Uint8Array(16));
-      const key=sessionKey||await keyFor($("password").value,salt);
+      const key=await keyFor(pass,salt);
+      if(sessionKey&&latest){const [oldSalt,oldIv,oldCipher]=JSON.parse(latest).map(bytes);try{await crypto.subtle.decrypt({name:"AES-GCM",iv:oldIv},await keyFor(pass,oldSalt),oldCipher)}catch{status("密码错误。");return false}}
       const iv=crypto.getRandomValues(new Uint8Array(12));
       const cipher=await crypto.subtle.encrypt({name:"AES-GCM",iv},key,new TextEncoder().encode(JSON.stringify(next)));
       if(localStorage.getItem(vaultKey)!==latest){status("资料已在其他窗口变化，本次未覆盖。");return false}
       const raw=JSON.stringify([b64(salt),b64(iv),b64(new Uint8Array(cipher))]);localStorage.setItem(vaultKey,raw);
       try{localStorage.setItem(maskKey,JSON.stringify({ref:maskRef(raw),values:maskedValues({...next.companies[0],...next.people[0]})}))}catch{}
-      stored=true;clearPlain();status("");toast("已加密保存");return true;
+      stored=true;clearPlain();status("");return true;
     }catch{status("加密保存失败，资料尚未锁定，请重试。");return false}
     finally{busy=false;refreshVault()}
   }
   unlockFromBill=async(pass)=>{
-    if(busy||!available)return false;
-    if(unlocked)return true;
+    if(busy||(!available&&!billVaultSnapshot)){status("本地资料无法读取。");return false;}
+    if(unlocked&&!billVaultSnapshot)return true;
     busy=true;refreshVault();
     try{
-      const raw=localStorage.getItem(vaultKey);if(!raw){status("尚未保存资料。");return false}
+      const raw=readVaultRaw();if(!raw){status("暂无历史资料。");return false}
       const [salt,iv,data]=JSON.parse(raw).map(bytes);
       const key=await keyFor(pass,salt);
       const clear=await crypto.subtle.decrypt({name:"AES-GCM",iv},key,data);
       const v=JSON.parse(new TextDecoder().decode(clear));
       const next=Array.isArray(v.companies)&&Array.isArray(v.people)?v:{companies:[v],people:[]};
-      if(localStorage.getItem(vaultKey)!==raw){status("资料已变化，请重新解锁。");return false}
+      if(readVaultRaw()!==raw){status("资料已变化，请重新解锁。");return false}
       profiles=next;sessionKey=key;sessionSalt=salt;sessionRaw=raw;unlocked=true;stored=true;
       for(const [key,,f] of collection)fill(f,profiles[key][0]);
-      $("password").value="";dirty=false;status("");toast("已解锁");return true;
-    }catch{status("解锁失败，请检查密码。");return false}
+      dirty=false;status("");return true;
+    }catch(e){status(e?.name==="OperationError"?"密码错误或密文无法验证。":"本地资料无法读取。");return false}
     finally{busy=false;refreshVault()}
   };
-  $("vaultToggle").onclick=()=>isLocked()?unlockFromBill($("password").value):lockAndSave();
+  unlockDialog=async(title="解锁本地资料",notify=true)=>{
+    if(unlocked){if(notify)message("已解锁");return true}
+    let raw;try{raw=readVaultRaw()}catch{message("本地资料无法读取",true);return false}
+    if(!raw){message("暂无历史资料",true);return false}
+    const ok=await passwordPrompt({title,verify:async pass=>await unlockFromBill(pass)?"":$("vault").textContent||"解锁失败"});
+    if(ok&&notify)message("已解锁");return ok;
+  };
+  $("vaultToggle").onclick=async()=>{
+    if(isLocked())return unlockDialog();
+    const ok=await passwordPrompt({title:stored?"验证密码并锁定":"设置本地密码",create:!stored,verify:async pass=>await lockAndSave(pass)?"":$("vault").textContent||"加密失败"});
+    if(ok)message("已加密保存");
+  };
   $("forget").onclick=async()=>{
     if(busy||!stored)return;
     const raw=localStorage.getItem(vaultKey);

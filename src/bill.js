@@ -1,8 +1,8 @@
-import { ask } from "./dialog.js";
+import { ask, message } from "./dialog.js";
 import { detailAmount } from "./money.js";
 import template from "./template.js";
 import { strFromU8, strToU8, zipSync, unzipSync } from "fflate";
-import { entry, company, personal, getProfiles, stageProfiles, bytes, unlockFromBill } from "./local.js";
+import { entry, company, personal, getProfiles, stageProfiles, bytes, unlockDialog } from "./local.js";
 import { format, cents, upper, prices } from "./money.js";
 import { chinaDay } from "./core.js";
 import {parseInvoice,extractPDF} from "./invoice.js";
@@ -112,7 +112,7 @@ export function setupBill(getSummary) {
   let names=[],step=0,generation=0,initial=null,editing=null,approvedDifference="",previewUrl="";
   const val=k=>$("b_"+k)?.value.trim()||"";
   const add=(parent,k,title,value="",type="text")=>{
-    names.push(k);return entry(parent,"b_"+k,title,type,value??"");
+    names.push(k);const mandatory=["buyer","taxId","name","identity","personalBank","mobile","category","invoice","issued","ticket","vat","rate"].includes(k);const el=entry(parent,"b_"+k,title+(mandatory?" *":""),type,value??"");if(mandatory)el.setAttribute("aria-required","true");return el;
   };
   function section(i) {
     const node=document.createElement("div");node.id="step"+i;$("billFields").append(node);return node.id;
@@ -186,10 +186,18 @@ export function setupBill(getSummary) {
     try {const rows=readGroups(),qty=rows.reduce((n,x)=>n+x.qty,0),gross=rows.reduce((n,x)=>n+x.amount,0);$("groupTotal").textContent=rows.length+" 组 · "+qty+" 张 · ¥"+format(gross);}
     catch{$("groupTotal").textContent="明细待核对"}
   }
-  function fixedFill(v,onlyEmpty=false){for(const [k,value] of Object.entries(v))if($("b_"+k)&&value&&(!onlyEmpty||!val(k)))$("b_"+k).value=value}
+  function fixedFill(v,onlyEmpty=true){
+    let filled=0,conflicts=0;
+    for(const [k,value] of Object.entries(v)){
+      const el=$("b_"+k);if(!el||value==null||value==="")continue;
+      if(onlyEmpty&&val(k)){if(val(k)!==String(value))conflicts++;continue}
+      el.value=value;el.removeAttribute("aria-invalid");filled++;
+    }
+    return {filled,conflicts};
+  }
   function invoiceApply(text){
-    const v=parseInvoice(text);fixedFill(v);
-    $("invoiceStatus").textContent=Object.keys(v).length?"已识别 "+Object.keys(v).length+" 项，请对照原票逐项核对；未识别字段需自行填写。":"未识别到可靠字段，请手动填写或粘贴可复制的发票文字。";
+    const v=parseInvoice(text);const result=fixedFill(v,true);
+    $("invoiceStatus").textContent=Object.keys(v).length?"已识别 "+Object.keys(v).length+" 项，填充 "+result.filled+" 项"+(result.conflicts?"；"+result.conflicts+" 项与已有值不同，请对照原票核对":"；未识别字段可自行填写")+"。":"未识别到可靠字段，请手动填写或粘贴可复制的发票文字。";
     $("verified").checked=false;
   }
   function drawPreview(){
@@ -248,18 +256,16 @@ export function setupBill(getSummary) {
     };
     const c=company(),person=personal(),profiles=getProfiles();
     head(right.id,"历史资料");
-    const pwd=document.createElement("input");pwd.type="password";pwd.placeholder="本地资料密码";pwd.autocomplete="off";pwd.setAttribute("aria-label","历史资料密码");pwd.className="history-password";right.append(pwd);
     button(right.id,"解锁并自动填充",async()=>{
-      const gen=generation,pass=pwd.value;pwd.value="";
-      if(!await unlockFromBill(pass)){if(gen===generation)st.textContent="解锁失败或尚无历史资料。";return}
-      if(gen!==generation)return;
-      const profiles=getProfiles();
+      const gen=generation;
+      if(!await unlockDialog("解锁历史资料",false)||gen!==generation)return;
+      const profiles=getProfiles();let conflicts=0;
       for(const [id,list,key] of [["chooseCompany",profiles.companies,"buyer"],["choosePerson",profiles.people,"name"]]){
         const sel=$(id);sel.replaceChildren(new Option("选择已解锁的历史资料",""),...list.map((v,i)=>new Option(v[key],String(i))));
-        sel.onchange=()=>{if(sel.value!=="")fixedFill(list[Number(sel.value)],true)};
-        if(list.length){sel.value="0";for(const [k,v] of Object.entries(list[0]))if($( "b_"+k)&&!val(k)&&v)$( "b_"+k).value=v}
+        sel.onchange=()=>{if(sel.value!==""){const result=fixedFill(list[Number(sel.value)],true);message(result.conflicts?"已填充空白项，请核对不同的已有值":"已填充历史资料")}};
+        if(list.length){sel.value="0";conflicts+=fixedFill(list[0],true).conflicts}
       }
-      st.textContent="历史资料已解锁，空白项已填充；请核对现有发票信息。";
+      message(conflicts?"已解锁并填充；请核对不同的已有值":"已解锁并填充");
     });
     head(right.id,"公司资料");
     select(right.id,"chooseCompany","公司历史",profiles.companies.map(v=>({label:v.buyer,value:v})),v=>fixedFill(v,true));
@@ -286,20 +292,33 @@ export function setupBill(getSummary) {
           approvedDifference=key;
         }
       }
-      if(step===1&&v.ticket&&cents(v.ticket)!==cents(v.gross))throw Error("金额不一致｜结算 ¥"+v.gross+"，发票 ¥"+v.ticket+"，差额 ¥"+format(Math.abs(cents(v.ticket)-cents(v.gross)))+"。请修改票面金额或返回明细。");
+
       if($("sheet").open)show(step+1);
     }catch(e){$("billMsg").textContent=e.message}
   };
   $("close").onclick=()=>$("sheet").close();
-  $("bill").addEventListener("input",()=>{$("verified").checked=false;drawPreview()});
+  $("bill").addEventListener("input",e=>{e.target.removeAttribute?.("aria-invalid");$("verified").checked=false;drawPreview()});
   $("verified").addEventListener("input",e=>e.stopPropagation());
   $("sheet").onclose=()=>{if($("groupDialog").open)$("groupDialog").close();generation++;if(previewUrl)URL.revokeObjectURL(previewUrl);previewUrl="";$("billFields").replaceChildren();names=[];initial=null};
+  function invalidFields(keys,text,at=1){
+    show(at);
+    keys.forEach(k=>$("b_"+k)?.setAttribute("aria-invalid","true"));
+    const first=$("b_"+keys[0]);first?.focus();first?.scrollIntoView({block:"center"});
+    message(text,true);$("billMsg").textContent=text;
+    return false;
+  }
   $("bill").onsubmit=e=>{
     e.preventDefault();if(step!==2)return;
     try{
       const v=values(),gross=cents(v.gross);
-      if(!v.start||!v.end||v.start>v.end)throw Error("请核对明细和日期。");
-      if(v.ticket&&cents(v.ticket)!==gross)throw Error("票面价税合计与结算金额不一致");
+      if(!v.start||!v.end||v.start>v.end)return invalidFields(["start","end"],"请核对服务期间",0);
+      // Actual invoice file is optional; the core fields of the supplied template are required.
+      const required=["buyer","taxId","name","identity","personalBank","mobile","category","invoice","issued","ticket","vat","rate"];
+      const missing=required.filter(k=>!val(k));
+      if(missing.length)return invalidFields(missing,"还有 "+missing.length+" 项必填信息未填写");
+      try{if(cents(v.ticket)!==gross)return invalidFields(["ticket"],"发票金额与结算金额不一致")}catch{return invalidFields(["ticket"],"请填写有效发票金额")}
+      try{if(cents(v.vat)>gross)return invalidFields(["vat"],"税额不能超过结算金额")}catch{return invalidFields(["vat"],"请填写有效税额")}
+
       if((v.vat&&cents(v.vat)>gross)||(v.payment&&cents(v.payment)>gross))throw Error("票面税额或实付金额超过结算金额");
       if([v.files,v.copies].some(x=>x&&!/^\d{1,6}$/.test(x)))throw Error("份数请填整数");
       if(v.rate==="免税"||v.rate==="免征"){if(v.vat&&cents(v.vat)!==0)throw Error("免税标注与增值税额不一致")}

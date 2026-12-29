@@ -1,6 +1,7 @@
-import brandUrl from "./brand.svg?url";
+import {message} from "./dialog.js";
+import {readAvatar,saveAvatar} from "./avatar.js";
 import {openWide, receiveWide, wideToken} from "./wide.js";
-import { readIgnored, readLiked, swipePreference, preference, orderPriority, canClaimOrder, interested } from "./interest.js";
+import { readIgnored, readLiked, clickPreference, visibleDemand, preference, orderPriority, canClaimOrder, interested } from "./interest.js";
 import { FORMAL_TEST_LIMIT, FORMAL_TEST_NAME, readFormalAttempts, reserveFormalAttempt, formalSelectionAllowed, chooseFormalRows } from "./formal-test.js";
 import { createExperimentalTestAssign } from "./test-writer.js";
 import { allowedTestTable, experimentalTestAssign } from "./test-writer.js";
@@ -14,7 +15,7 @@ import { host } from "./host.js";
 import { calculateIncome, incomeDisplay } from "./income.js";
 import { locate, modeReason } from "./assist.js";
 import { assignOnce } from "./claim.js";
-import { setupCompany, audioControls } from "./local.js";
+import { setupCompany, audioControls, encryptedVaultSnapshot, setBillVaultSnapshot } from "./local.js";
 
 let bitable,
   tableId = "",
@@ -97,13 +98,14 @@ const formalValid=id=>formalSelectionAllowed({name:tableName,scope:ledgerBase,co
 const formalAssign=createExperimentalTestAssign((id,name)=>id===tableId&&name===FORMAL_TEST_NAME&&!!formalConsent);
 const assign=(request)=>{
   const personal=testOnly, consent=formalConsent, scope=ledgerBase, token=epoch;
-  return (personal?experimentalTestAssign:formalAssign)(request,{sdk:bitable,table,scope,scopeKey,valid:()=>interested(scoped,request.recordId)&& (config.preferenceMode!=="liked"||preference(scoped,request.recordId)==="liked")&&testConsent&&active&&writeBusy&&mode==="auto"&&selfId===request.identity&&tableId===request.tableId&&scope===ledgerBase&&token===epoch&&(personal?testOnly:consent===formalConsent&&formalValid(request.recordId))});
+  return (personal?experimentalTestAssign:formalAssign)(request,{sdk:bitable,table,scope,scopeKey,valid:()=>!pendingClicks.size&&interested(scoped,request.recordId)&& (config.preferenceMode!=="liked"||preference(scoped,request.recordId)==="liked")&&testConsent&&active&&writeBusy&&mode==="auto"&&selfId===request.identity&&tableId===request.tableId&&scope===ledgerBase&&token===epoch&&(personal?testOnly:consent===formalConsent&&formalValid(request.recordId))});
 };
 function autoReason(l){
   if(!testOnly&&!formalTable())return "非指定测试表禁止自动接单";
   if(formalTable()&&(!formalUsed()||formalCap()>=FORMAL_TEST_LIMIT))return "正式表两单测试额度已用完或不可用";
   if(formalTable()&&document.hidden)return "请保持正式表在前台";
   if(!active||!scanned||!selfId)return "等待首次完整扫描";
+  if(formalTable()&&(!fields?.n||!fields?.size||!fields?.shape))return "正式表需求字段尚未确认";
   if(!storageOK||!l||!readIgnored(scoped)||!readLiked(scoped))return "本地额度或订单偏好不可用";
   if(rows.noTotal||rows.some(r=>r.s==="待领取"&&r.artistUnknown&&!r.artistSkipped))return "候选记录不完整";
   if(blocked(l)||follow.hasPending())return "领取结果待核对";
@@ -122,8 +124,9 @@ function initBill() {
   return billReady;
 }
 $("export").onclick = async () => {
-  openWide({s:accountSummary,label:tableName,active},async()=>{const open=await initBill();open?.()});
+  const open=await initBill();open?.();
 };
+$("exportWide").onclick=()=>openWide({s:accountSummary,label:tableName,active,vault:encryptedVaultSnapshot()},async()=>{const open=await initBill();open?.()});
 const ledgerKey = (d = day) => ledgerBase + ":" + d;
 function ledger(d = day) {
   if (!storageOK) throw Error("本地额度或跨标签页锁不可用");
@@ -200,8 +203,8 @@ function timings(){
 function showTab(tab){
   if(tab==="settings") timings();
   issuePageOpen=tab==="income";
-  for(const id of ["monitor","logs","settlement","settings","income"]) $(""+id+"Page").hidden=id!==tab;
-  for(const btn of document.querySelectorAll("[data-tab]")) {if(btn.dataset.tab===(tab==="logs"?"settings":tab==="income"?"monitor":tab))btn.setAttribute("aria-current","page");else btn.removeAttribute("aria-current")}
+  for(const id of ["monitor","logs","settlement","settings","income","avatar"]) $(""+id+"Page").hidden=id!==tab;
+  for(const btn of document.querySelectorAll("[data-tab]")) {if(btn.dataset.tab===((tab==="logs"||tab==="avatar")?"settings":tab==="income"?"monitor":tab))btn.setAttribute("aria-current","page");else btn.removeAttribute("aria-current")}
   if(tab==="logs"){reloadLogs();$("logTitle").focus({preventScroll:true});window.scrollTo(0,0)}
   if(tab==="income")drawIncomeReview();
   if(tab==="settlement") { initBill(); setupCompanyOnce(); }
@@ -271,43 +274,44 @@ function warnClaim(message){
 }
 const heartMarkup='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8Z"/></svg>';
 const brokenHeart='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5.7C6-1 0 6 4 12l8 9 8-9c4-6-2-13-8-6.3l-2 4 4 2-3 4"/></svg>';
-function applyPreference(id,direction){
+const pendingClicks=new Map();
+function applyPreference(id,kind){
  if(writeBusy||locating)return;
- try{swipePreference(scoped,id,direction);render();if(active)changed()}catch{warnClaim("本地偏好保存失败，请检查浏览器存储。")}
+ try{const state=clickPreference(scoped,id,kind);render();message(state==="liked"?"已标记感兴趣":state==="disliked"?"已标记不感兴趣":"已恢复普通");if(active)changed()}catch{message("本地偏好保存失败",true)}
 }
-function heartButton(btn,id,ignored){
+function heartButton(btn,id){
  const pref=preference(scoped,id);
  btn.type="button";btn.className="interest-heart";btn.dataset.pref=pref;
  btn.innerHTML=pref==="disliked"?brokenHeart:heartMarkup;
- btn.title=pref==="disliked"?"不感兴趣 · 右滑恢复":pref==="liked"?"感兴趣 · 左滑恢复":"左滑不感兴趣，右滑感兴趣";
+ btn.title=(pref==="disliked"?"不感兴趣":pref==="liked"?"感兴趣":"普通")+" · 单击不感兴趣，双击感兴趣；重复恢复";
  btn.setAttribute("aria-label",btn.title);btn.setAttribute("aria-pressed",String(pref!=="normal"));
  btn.disabled=writeBusy||locating||!readIgnored(scoped)||!readLiked(scoped);
- btn.onclick=()=>{ // keyboard/click fallback: click neutral likes; click again restores; right-click dislikes
-   applyPreference(id,pref==="liked"?"left":"right");
+ btn.onclick=e=>{
+   const key=ledgerBase+":"+id,prior=pendingClicks.get(key),scope=scoped,epochAt=epoch;
+   if(prior){clearTimeout(prior);pendingClicks.delete(key);applyPreference(id,"double");return}
+   if(e.detail===0){applyPreference(id,"single");return}
+   pendingClicks.set(key,setTimeout(()=>{pendingClicks.delete(key);if(scope===scoped&&epochAt===epoch)applyPreference(id,"single")},320));
  };
- btn.oncontextmenu=e=>{e.preventDefault();applyPreference(id,"left")};
- btn.onkeydown=e=>{if(e.key==="ArrowLeft"||e.key==="ArrowRight"){e.preventDefault();applyPreference(id,e.key==="ArrowLeft"?"left":"right")}};
+ btn.onkeydown=e=>{if(e.key==="ArrowLeft"||e.key==="ArrowRight"){e.preventDefault();applyPreference(id,e.key==="ArrowLeft"?"single":"double")}};
  return btn;
-}
-function swipeRow(row,id){
- row.classList.add("swipe-row");let start=null,dx=0;
- row.onpointerdown=e=>{if(e.button!==0||e.target.closest("button"))return;start={x:e.clientX,y:e.clientY,id:e.pointerId};dx=0;row.setPointerCapture(e.pointerId)};
- row.onpointermove=e=>{if(!start)return;dx=e.clientX-start.x;if(Math.abs(e.clientY-start.y)>Math.abs(dx)+12){start=null;row.style.transform="";return}row.style.transform="translateX("+Math.max(-90,Math.min(90,dx))+"px)";row.dataset.swipe=dx>0?"right":"left"};
- row.onpointerup=()=>{if(!start)return;start=null;row.style.transform="";delete row.dataset.swipe;if(Math.abs(dx)>50)applyPreference(id,dx>0?"right":"left")};
- row.onpointercancel=()=>{start=null;row.style.transform="";delete row.dataset.swipe};
 }
 function render() {
   const ignored=readIgnored(scoped);
-  let all=rows.filter(r=>r.s==="待领取"&&!r.statusUnknown&&!r.artistUnknown&&Array.isArray(r.a)&&!r.a.length&&!follow.isPending(r.id));
+  let waiting=rows.filter(r=>r.s==="待领取"&&!r.statusUnknown&&!r.artistUnknown&&Array.isArray(r.a)&&!r.a.length&&!follow.isPending(r.id));
+  let all=waiting.filter(visibleDemand);
   let candidates=all.filter(r=>!ignored?.has(r.id)), deferred=all.filter(r=>ignored?.has(r.id));
   const issue=follow.currentIssue(), issueIgnored=!!issue&&!!ignored?.has(issue.id);
   const alertRow=$("claimAlertRow");alertRow.hidden=!issue;alertRow.classList.toggle("ignored",issueIgnored);
-  (issueIgnored?$("ignoredPending"):$("claimAlertHome")).append(alertRow);
-  if(issue){heartButton($("claimHeart"),issue.id,issueIgnored);swipeRow(alertRow,issue.id);}
-  $("ignoredSection").hidden=!deferred.length&&!issueIgnored;
-  $("ignoredCount").textContent=deferred.length+(issueIgnored?1:0);
+  $("claimAlertHome").append(alertRow); // unresolved claim is always visible
+  if(issue)heartButton($("claimHeart"),issue.id);
+  $("ignoredSection").hidden=false;
+  $("ignoredCount").textContent=deferred.length;
   candidates.sort((a,b)=>(ordinals.get(a.id)??Infinity)-(ordinals.get(b.id)??Infinity));
   candidates=orderPriority(candidates,scoped);
+  const liked=candidates.filter(r=>preference(scoped,r.id)==="liked");
+  $("likedCount").textContent=liked.length;$("normalCount").textContent=candidates.length-liked.length;
+  const excluded=waiting.length-all.length;const unknown=waiting.filter(r=>r.demandState==="unknown"||r.gradeUnknown).length;
+  $("demandNote").hidden=!excluded;$("demandNote").textContent="已过滤 "+excluded+" 条空白或未完整记录"+(unknown?"（"+unknown+" 条读取待核实）":"");
   let l = null;
   try {
     l = ledger();
@@ -356,8 +360,8 @@ function render() {
   }
   renderMode();
   const q = $("queue");
-  q.replaceChildren();$("ignoredQueue").replaceChildren();
-  if (!candidates.length) {
+  q.replaceChildren();$("likedQueue").replaceChildren();$("ignoredQueue").replaceChildren();
+  if (!candidates.some(r=>preference(scoped,r.id)!=="liked")) {
     let p = document.createElement("p");
     p.className = "empty";
     p.textContent = scanned ? "暂无已确认符合条件的订单" : "等待表格数据";
@@ -366,7 +370,7 @@ function render() {
   for (const r of [...candidates,...deferred]) {
     const dim=ignored?.has(r.id),ready=canClaimOrder(r,config.grades,eligible),pref=preference(scoped,r.id);
     let item = document.createElement("div");
-    item.className = "item"+(dim?" ignored":"")+(pref==="liked"?" liked":"");swipeRow(item,r.id);
+    item.className = "item"+(dim?" ignored":"")+(pref==="liked"?" liked":"");
     let b = document.createElement("b");
     b.textContent = r.g||"—";
     let label = document.createElement("span");
@@ -375,7 +379,7 @@ function render() {
     let size = document.createElement("small");
     size.textContent = ordinals.has(r.id) ? "待领取 · 视图组内第 " + ordinals.get(r.id) + " 条" : "待领取 · 行号未核实";
     if(!ready)size.textContent=r.g&&!config.grades.includes(r.g)?"等级未选中":!prices[r.g]?"等待定级":"等待完善张数";
-    else if(r.cat||r.size)size.textContent=[r.cat,r.size,size.textContent].filter(Boolean).join(" · ");
+    if(r.cat||r.size||r.shape)size.textContent=[r.size,r.shape||r.cat,size.textContent].filter(Boolean).join(" · ");
     label.append(size);
     item.append(heartButton(document.createElement("button"),r.id,dim),b, label);
     const btn=document.createElement("button");
@@ -390,7 +394,7 @@ function render() {
       claimButton.onclick=()=>manual(r,true);
       item.append(claimButton);
     }
-    (dim?$("ignoredQueue"):q).append(item);
+    (dim?$("ignoredQueue"):pref==="liked"?$("likedQueue"):q).append(item);
   }
 }
 let lastLoggedAmount=null;
@@ -608,12 +612,12 @@ async function scan() {
       if (blocked(l)) setMode("notice");
       else if(formalConsent&&(formalCap()>=FORMAL_TEST_LIMIT||document.hidden||formalConsent.day!==day)){setMode("notice");log("正式表受控测试已停止。")}
       else if(quota(l)>=CAP){if(formalConsent)setMode("notice")}
-      else if (!unknown) {
-        const next = orderPriority(rows,scoped,config.preferenceMode==="liked").find(
+      else if (!unknown&&(!formalConsent||(fields?.size&&fields?.shape&&fields?.n))) {
+        const next = pendingClicks.size?null:orderPriority(rows,scoped,config.preferenceMode==="liked").find(
           (r) => canClaimOrder(r,config.grades,eligible) && canAttempt(l, r.id, "auto") && (testOnly||(formalValid(r.id)&&!formalUsed()?.includes(r.id))),
         );
         if (next) await claim(next.id, "auto", token);
-        else if(formalConsent){setMode("notice");log("选定测试订单已处理或不再符合领取条件，停止自动测试。");}
+        else if(formalConsent&&!pendingClicks.size){setMode("notice");log("选定测试订单已处理或不再符合领取条件，停止自动测试。");}
       } else {
         setMode("notice");
         log("候选归属读取异常，已停止自动测试。");
@@ -669,7 +673,7 @@ async function claim(id, kind, token) {
           if (kind === "auto") setMode("notice");
           return;
         }
-        const [selection, who, name, g, s, a, meta, n] = await withTimeout(Promise.all([
+        const [selection, who, name, g, s, a, meta, n, demandTexts] = await withTimeout(Promise.all([
           bitable.base.getSelection(),
           bitable.bridge.getBaseUserId(),
           claimTable.getName(),
@@ -678,11 +682,13 @@ async function claim(id, kind, token) {
           claimTable.getCellValue(claimFields.a, id),
           claimTable.getFieldMetaList(),
           claimTable.getCellString(claimFields.n,id),
+          Promise.all(["size","shape"].filter(k=>claimFields[k]).map(k=>claimTable.getCellString(claimFields[k],id))),
         ]), 12000);
         if (
           !meta.some((x) => x.id === fields.a && x.type === 11) ||
           JSON.stringify(mapFields(meta)) !== JSON.stringify(fields) ||
           normalize(g) !== rows.find((r) => r.id === id)?.g ||
+          (demandTexts.some((v,i)=>!normalize(v)||normalize(v)!==normalize(rows.find(r=>r.id===id)?.[["size","shape"].filter(k=>claimFields[k])[i]]))) ||
           (!Number.isSafeInteger(Number(n))||Number(n)<=0||Number(n)!==rows.find(r=>r.id===id)?.n) ||
           (!personal&&(consent?.records?.get(id)?.g!==normalize(g)||consent?.records?.get(id)?.n!==Number(n))) ||
           selection.tableId !== tableId ||
@@ -713,7 +719,7 @@ async function claim(id, kind, token) {
           await assignOnce(assign, {
             tableId, recordId: id, artistField: fields.a, statusField: fields.s,
             gradeField: fields.g, grade: normalize(g), identity: selfId,
-            quantityField:claimFields.n,quantity:Number(n),
+            quantityField:claimFields.n,quantity:Number(n),requiredTextFields:["size","shape"].filter(k=>claimFields[k]).map(k=>claimFields[k]),expectedDemandTexts:demandTexts.map(normalize),
           }, async () => {
             const [owner, status] = await Promise.all([
               claimTable.getCellValue(claimFields.a, id), claimTable.getCellString(claimFields.s, id),
@@ -921,7 +927,7 @@ $("modeSelect").onchange = async () => {
         if(!await ask("仅个人测试表：请确保没有其他账号同时领取。飞书写入不是原子操作，测试中可能出现覆盖。确认开启自动测试（每天最多3单）？"))return setMode(mode);
       }else{
         const used=formalUsed(), remaining=Math.min(FORMAL_TEST_LIMIT-(used?.length??FORMAL_TEST_LIMIT),CAP-quota(l));
-        const options=orderPriority(rows,scoped,config.preferenceMode==="liked").filter(r=>eligible(r,config.grades)&&Number.isSafeInteger(r.n)&&r.n>0&&canAttempt(l,r.id,"auto")&&!used?.includes(r.id)).map(r=>({...r,ordinal:ordinals.get(r.id)}));
+        const options=orderPriority(rows,scoped,config.preferenceMode==="liked").filter(r=>visibleDemand(r)&&canClaimOrder(r,config.grades,eligible)&&canAttempt(l,r.id,"auto")&&!used?.includes(r.id)).map(r=>({...r,ordinal:ordinals.get(r.id)}));
         const ids=await chooseFormalRows(options,remaining,tableName);
         if(!ids.length)return setMode(mode);
         formalConsent={scope,day,ids:new Set(ids),records:new Map(options.filter(r=>ids.includes(r.id)).map(r=>[r.id,{g:r.g,n:r.n}]))};
@@ -939,7 +945,7 @@ $("test").onclick = async () => {
   $("feedback").textContent = a
     ? "正在试听，发现、成功、异常依次播放。"
     : "请确认声音提醒已开启，并检查浏览器声音权限。";
-  
+
   try {
     if (config.desktop && window.Notification?.permission === "default")
       await Notification.requestPermission();
@@ -1059,55 +1065,40 @@ $("review").onclick = async () => {
     changed();
   }
 };
-const avatarKey="pgw464:avatar";
-let avatarToastTimer,avatarBusy=false;
-function avatarFeedback(message,error=false){
-  clearTimeout(avatarToastTimer);
-  const el=$("avatarToast");el.textContent=message;el.classList.toggle("toast-error",error);el.hidden=false;
-  avatarToastTimer=setTimeout(()=>{el.hidden=true},2000);
-}
+let avatarBusy=false,avatarUrl=null,avatarRevision=0;
 function drawAvatar(){
-  const mark=document.querySelector(".brand .mark");
-  mark.textContent="🐶";mark.classList.remove("custom-avatar");
-  let url=brandUrl;try{url=localStorage.getItem(avatarKey)||brandUrl}catch{}
-  const saved=/^data:image\/(png|jpeg|webp);base64,/.test(url||"");
-  if(url===brandUrl||saved){
-    const img=document.createElement("img");img.src=url;img.alt="";mark.replaceChildren(img);mark.classList.add("custom-avatar");
-    img.onerror=()=>{if(url!==brandUrl){img.onerror=null;img.src=brandUrl}};
-  }
-  $("avatarChoose").classList.toggle("saved",saved);
-  $("avatarUploadText").textContent=saved?"✓ 头像已保存":"选择本地图片";
-  $("avatarUploadAction").textContent=saved?"更换":"";
-  $("avatarChoose").setAttribute("aria-label",saved?"头像已保存，更换头像":"选择本地头像");
-  $("avatarChoose").disabled=avatarBusy;
-  $("avatarReset").hidden=!saved;
-  $("avatarReset").disabled=avatarBusy;
+ for(const el of [document.querySelector(".brand .mark"),$("avatarThumb"),$("avatarPreview")]){
+   el.textContent="◎";el.classList.toggle("custom-avatar",!!avatarUrl);
+   if(avatarUrl){const img=document.createElement("img");img.src=avatarUrl;img.alt="";img.onerror=()=>{el.textContent="◎";el.classList.remove("custom-avatar")};el.replaceChildren(img)}
+ }
+ $("avatarReset").hidden=!avatarUrl;
+ $("avatarChoose").disabled=$("avatarReset").disabled=avatarBusy;
 }
+async function loadAvatar(){
+ const rev=++avatarRevision;const url=await readAvatar();if(rev!==avatarRevision||avatarBusy)return;
+ avatarUrl=url;drawAvatar();
+}
+$("avatarRow").onclick=()=>showTab("avatar");
+$("avatarBack").onclick=()=>{showTab("settings");$("avatarRow").focus()};
 $("avatarChoose").onclick=()=>$("avatarFile").click();
 $("avatarFile").onchange=()=>{
-  const input=$("avatarFile"),f=input.files[0];input.value="";if(!f||avatarBusy)return;
-  if(f.size>1500000||!/^image\/(png|jpeg|webp)$/.test(f.type)){
-    avatarFeedback("请选择小于 1.5 MB 的 PNG、JPEG 或 WebP",true);return;
-  }
-  avatarBusy=true;$("avatarChoose").disabled=true;$("avatarReset").disabled=true;
-  const done=()=>{avatarBusy=false;drawAvatar()};
-  const fail=()=>{done();avatarFeedback("图片读取失败，请重新选择",true)};
-  const reader=new FileReader();reader.onerror=fail;
-  reader.onload=()=>{
-    const image=new Image();image.onerror=fail;image.onload=()=>{
-      try{localStorage.setItem(avatarKey,reader.result);done();avatarFeedback("头像已保存")}
-      catch{done();avatarFeedback("本地存储不足，未保存",true)}
-    };
-    image.src=reader.result;
-  };reader.readAsDataURL(f);
+ const input=$("avatarFile"),f=input.files[0];input.value="";if(!f||avatarBusy)return;
+ if(f.size>1500000||!/^image\/(png|jpeg|webp)$/.test(f.type)){message("请选择小于 1.5 MB 的 PNG、JPEG 或 WebP",true);return}
+ avatarBusy=true;avatarRevision++;drawAvatar();
+ const done=()=>{avatarBusy=false;drawAvatar()};
+ const fail=()=>{done();message("图片读取失败，请重试",true)};
+ const reader=new FileReader();reader.onerror=fail;
+ reader.onload=()=>{const image=new Image();image.onerror=fail;image.onload=async()=>{
+  if(await saveAvatar(reader.result)){avatarUrl=reader.result;done();message("头像已更换")}else{done();message("本地存储失败，未保存",true)}
+ };image.src=reader.result};reader.readAsDataURL(f);
 };
-$("avatarReset").onclick=()=>{if(avatarBusy)return;try{localStorage.removeItem(avatarKey);drawAvatar();avatarFeedback("已恢复默认头像")}catch{avatarFeedback("恢复失败，请重试",true)}};
-drawAvatar();
-window.addEventListener("storage",e=>{if(e.key?.endsWith(":not-interested-v1")||e.key?.endsWith(":liked-v1"))render();if(e.key===avatarKey)drawAvatar()});
+$("avatarReset").onclick=async()=>{if(avatarBusy)return;avatarBusy=true;avatarRevision++;drawAvatar();if(await saveAvatar(null)){avatarUrl=null;message("已恢复默认头像")}else message("恢复失败，请重试",true);avatarBusy=false;drawAvatar()};
+drawAvatar();loadAvatar();
+window.addEventListener("storage",e=>{if(e.key?.endsWith(":not-interested-v1")||e.key?.endsWith(":liked-v1"))render();if(e.key==="pgw464:avatar")loadAvatar()});
 render();
 requestAnimationFrame(() => {
   performance.mark("first-frame");
-  if(wideToken()){document.body.classList.add("settlement-window");setupCompanyOnce();receiveWide(async snapshot=>{const {setupBill}=await import("./bill.js");setupBill(()=>snapshot)();$("sheet").addEventListener("close",()=>window.close(),{once:true})});return;}
+  if(wideToken()){document.body.classList.add("settlement-window");setupCompanyOnce();receiveWide(async snapshot=>{setBillVaultSnapshot(snapshot.vault);const {setupBill}=await import("./bill.js");setupBill(()=>snapshot)();$("sheet").addEventListener("close",()=>window.close(),{once:true})});return;}
   connect();
 });
 

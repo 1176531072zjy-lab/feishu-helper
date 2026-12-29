@@ -1,6 +1,6 @@
 // No SDK access or write permission is needed by this standalone window.
 export const wideToken=()=>/^#settlement=([a-f0-9-]{36})$/.exec(location.hash)?.[1];
-export function openWide({s,label,active},fallback){
+export function openWide({s,label,active,vault},fallback){
   let child;
   const token=crypto.randomUUID?.();
   if(!token)return fallback();
@@ -12,7 +12,7 @@ export function openWide({s,label,active},fallback){
   const listener=e=>{
     if(e.origin!==location.origin||e.source!==child||e.data?.token!==token||e.data?.kind!=="settlement-ready")return;
     if(sent)return;sent=true;clearTimeout(timer);window.removeEventListener("message",listener);
-    child.postMessage({kind:"settlement-data",token,snapshot:{s:snap,label,active}},location.origin);
+    child.postMessage({kind:"settlement-data",token,snapshot:{s:snap,label,active,vault}},location.origin);
   };
   window.addEventListener("message",listener);
   const timer=setTimeout(()=>{window.removeEventListener("message",listener);if(!sent){try{child.close()}catch{}fallback()}},5000);

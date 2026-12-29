@@ -86,3 +86,30 @@ test("V4.6.4 偏好三态、排序、反向滑动和未完整订单阻断",async
  assert.equal(canClaimOrder({n:0},[],()=>true),false);
  assert.equal(canClaimOrder({n:2},[],()=>true),true);
 });
+
+test("V4.6.5 单击与双击独立切换；空白及读取异常不进入候选",async()=>{
+ const {clickPreference,preference,visibleDemand,canClaimOrder}=await import("../src/interest.js");
+ const m=new Map(),storage={getItem:k=>m.get(k)??null,setItem:(k,v)=>m.set(k,v)};
+ assert.equal(clickPreference(storage,"r","single"),"disliked");
+ assert.equal(clickPreference(storage,"r","single"),"normal");
+ assert.equal(clickPreference(storage,"r","double"),"liked");
+ assert.equal(clickPreference(storage,"r","double"),"normal");
+ assert.equal(preference(storage,"r"),"normal");
+ for(const demandState of ["blank","partial","unknown"]){assert.equal(visibleDemand({demandState}),false);assert.equal(canClaimOrder({demandState,n:2},[],()=>true),false)}
+ assert.equal(visibleDemand({demandState:"complete",gradeUnknown:true}),false);
+ assert.equal(visibleDemand({demandState:"complete"}),true);
+});
+test("V4.6.5 需求字段按记录ID读取，区分空白与失败",async()=>{
+ const {readRows}=await import("../src/core.js");
+ const rows=[
+  {recordId:"full",fields:{s:"待领取",g:null,a:[],n:2,size:"60×90",shape:"长方形"}},
+  {recordId:"blank",fields:{s:"待领取",g:null,a:[],n:null,size:null,shape:null}},
+  {recordId:"partial",fields:{s:"待领取",g:null,a:[],n:2,size:null,shape:"长方形"}},
+  {recordId:"fallback",fields:{s:"待领取",g:"A",a:[],n:1,shape:"长方形"}},
+  {recordId:"fail",fields:{s:"待领取",g:"A",a:[],n:1,shape:"长方形"}}
+ ];
+ const table={getRecordsByPage:async()=>({records:rows,total:rows.length,hasMore:false}),getCellString:async(k,id)=>{if(id==="fallback"&&k==="size")return "80×160";throw Error("timeout")}};
+ const actual=await readRows(table,{s:"s",g:"g",a:"a",n:"n",size:"size",shape:"shape"});
+ assert.deepEqual(actual.map(r=>r.demandState),["complete","blank","partial","complete","unknown"]);
+ assert.equal(actual[3].size,"80×160");
+});

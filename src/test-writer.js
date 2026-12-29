@@ -10,18 +10,20 @@ export async function allowedTestTable(id,name){
   return Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,"0")).join("")===TEST_TABLE_HASH;
 }
 export function createExperimentalTestAssign(allowTable){return async function(request,{sdk,table,scope,scopeKey,valid}){
-  const [ctx,meta,name,identity,grade,status,artist,fieldMeta,quantity]=await withTimeout(Promise.all([
+  const [ctx,meta,name,identity,grade,status,artist,fieldMeta,quantity,demandTexts]=await withTimeout(Promise.all([
     sdk.base.getSelection(),table.getMeta(),table.getName(),currentUser(sdk.bridge),
     table.getCellString(request.gradeField,request.recordId),
     table.getCellString(request.statusField,request.recordId),
     table.getCellValue(request.artistField,request.recordId),
     table.getFieldMetaList(),
-    request.quantityField?table.getCellString(request.quantityField,request.recordId):null
+    request.quantityField?table.getCellString(request.quantityField,request.recordId):null,
+    Promise.all((request.requiredTextFields||[]).map(id=>table.getCellString(id,request.recordId)))
   ]),6000);
   if(!await allowTable(meta.id,name)||meta.id!==request.tableId||
     ctx.tableId!==meta.id||scopeKey(identity,ctx.baseId,ctx.tableId)!==scope||
     identity!==request.identity||normalize(grade)!==request.grade||
     (request.quantityField&&Number(quantity)!==request.quantity)||
+    demandTexts.some((v,i)=>!normalize(v)||(request.expectedDemandTexts&&normalize(v)!==request.expectedDemandTexts[i]))||
     !fieldMeta.some(f=>f.id===request.artistField&&f.type===11)||
     !eligible({g:normalize(grade),s:normalize(status),a:users(artist)})||!valid())return false;
   // Last vacancy check minimizes the race but cannot eliminate it. The user must

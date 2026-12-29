@@ -761,3 +761,42 @@ button.interest-heart,.item button.interest-heart{flex:0 0 36px;width:36px;min-w
 .avatar-upload-action{margin-left:auto;color:#315bb9;font-size:13px}
 #avatarToast{max-width:calc(100vw - 32px);width:max-content;white-space:normal;text-align:center}
 .toast-error{color:#a63a3a!important;border-color:#efc9c9!important}
+/* V4.6.5: stable settings rows and a single global feedback surface */
+.settings-group{padding:0}
+.settings-group summary,.settings-route{padding:14px 0;min-height:54px;align-items:center;cursor:pointer}
+.settings-group summary::after{content:"";width:8px;height:8px;border-top:1.6px solid currentColor;border-right:1.6px solid currentColor;transform:rotate(45deg);margin-right:4px;color:#687483;flex-shrink:0}
+.settings-group[open] summary::after{content:"";transform:rotate(135deg)}
+.settings-group[open]>:not(summary){margin-left:0;margin-right:0}
+.settings-group summary:hover,.settings-route:hover:enabled{background:#f5f6f8;border-bottom-color:#e8ebf0;color:inherit}
+.settings-route:focus:not(:focus-visible),.settings-group summary:focus:not(:focus-visible){outline:none;box-shadow:none}
+.settings-route:focus-visible,.settings-group summary:focus-visible{outline:2px solid #4562bb;outline-offset:2px}
+.avatar-row{min-height:70px}
+.avatar-row span:first-child{font-size:15px;color:inherit}
+.avatar-thumb,.avatar-preview{display:grid;place-items:center;overflow:hidden;background:#e9edf7;color:#52658c;border-radius:8px}
+.avatar-thumb{width:48px;height:48px;font-size:26px!important}
+.avatar-preview{width:min(180px,100%);aspect-ratio:1;margin:24px auto;font-size:64px}
+.avatar-thumb img,.avatar-preview img{width:100%;height:100%;object-fit:cover}
+#avatarReset{margin:12px auto;display:block}
+#avatarReset[hidden]{display:none}
+.vault-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch;gap:8px}
+.vault-actions #vaultToggle,.vault-actions #forget{margin:0;box-sizing:border-box;width:100%;min-width:0;height:44px;min-height:44px;max-height:44px;align-self:stretch;display:grid;place-items:center;padding:0 6px}
+.vault-actions button:not(:disabled){line-height:1.25}
+#companyFields .entry>div,#personFields .entry>div{display:block;position:relative}
+#companyFields .entry input,#personFields .entry input{width:100%;padding-right:30px}
+#companyFields .field-complete,#personFields .field-complete{position:absolute;right:9px;top:50%;transform:translateY(-50%);pointer-events:none}
+.global-message{position:fixed;top:20px;bottom:auto;left:50%;transform:translateX(-50%);z-index:10000;max-width:calc(100vw - 32px);width:max-content;display:flex;align-items:center;gap:8px;background:white;color:#243140;padding:11px 15px;border:1px solid #e8ebf0;border-radius:9px;box-shadow:0 5px 20px #25354a26;font-size:13px;pointer-events:none;animation:message-in .16s ease-out}
+.global-message span:first-child{display:grid;place-items:center;flex:none;color:#23834b;border:1px solid currentColor;border-radius:50%;width:17px;height:17px;font-size:12px}
+.global-message.error span:first-child{color:#bd4141}
+@keyframes message-in{from{opacity:0;transform:translate(-50%,-6px)}to{opacity:1;transform:translate(-50%,0)}}
+@media(prefers-reduced-motion:reduce){.global-message{animation:none}}
+#passwordError{color:#ad3535;font-size:13px;min-height:18px}
+#bill [aria-invalid=true]{border:1px solid #c84545;box-shadow:0 0 0 1px #c8454540}
+.queue-heading{font-size:13px;color:#677285;margin:12px 0 6px}
+.liked-title{color:#c94d62}
+#ignoredSection>summary{cursor:pointer;min-height:28px}
+#ignoredSection .items{margin-bottom:4px}
+#likedQueue:empty{margin:0}
+.wide-option{margin-top:7px;display:block}
+.settings-route:not(.avatar-row)>span:last-child{font-size:0;width:8px;height:8px;border-top:1.6px solid currentColor;border-right:1.6px solid currentColor;transform:rotate(45deg);margin-right:4px;color:#687483;flex-shrink:0}
+@media(prefers-reduced-motion:no-preference){.global-message{animation:message-in .16s ease-out,message-out .18s ease-in 2.3s forwards}}
+@keyframes message-out{to{opacity:0;transform:translate(-50%,-6px)}}

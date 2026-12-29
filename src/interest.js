@@ -45,5 +45,14 @@ export function orderPriority(rows,storage,onlyLiked=false){
  .sort((a,b)=>Number(preference(storage,b.id)==="liked")-Number(preference(storage,a.id)==="liked"));
 }
 export function canClaimOrder(r,grades,eligible){
- return !!r&&Number.isSafeInteger(r.n)&&r.n>0&&eligible(r,grades);
+ return !!r&&(!r.demandState||r.demandState==="complete")&&!r.gradeUnknown&&Number.isSafeInteger(r.n)&&r.n>0&&eligible(r,grades);
 }
+
+// Single click toggles dislike, double click toggles like. Reuses previous persisted IDs.
+export function clickPreference(storage,id,kind){
+ const ignored=readIgnored(storage),liked=readLiked(storage);if(!ignored||!liked||!id)throw Error("本地偏好不可用");
+ const target=kind==="double"?"liked":"disliked",next=preference(storage,id)===target?"normal":target;
+ if(next==="disliked")ignored.add(id);else ignored.delete(id);if(next==="liked")liked.add(id);else liked.delete(id);
+ storage.setItem(KEY,JSON.stringify([...ignored]));storage.setItem(LIKED,JSON.stringify([...liked]));return next;
+}
+export function visibleDemand(r){return r?.demandState==="complete"&&!r.gradeUnknown}
